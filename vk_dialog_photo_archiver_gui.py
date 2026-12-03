@@ -1,10 +1,15 @@
 import os
 import time
 import threading
+import platform
 import webbrowser
 import subprocess
 import json
-import winsound
+import tkinter as tk
+try:
+    import winsound
+except ImportError:
+    winsound = None
 from urllib.parse import parse_qs
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -176,8 +181,9 @@ class App(ctk.CTk):
         ctk.set_default_color_theme("blue")
 
         self.title(f"{APP_NAME} v{APP_VERSION}")
-        self.geometry("640x640")
-        self.resizable(False, False)
+        self.geometry("680x700")
+        self.resizable(True, True)
+        self._install_edit_menu()
 
         # Иконка окна из папки assets
         base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -221,7 +227,7 @@ class App(ctk.CTk):
 
         self.entry_token = ctk.CTkEntry(
             self.frame_inputs,
-            width=420,
+            width=300,
             show="*",
             placeholder_text="Вставьте токен или полную ссылку после авторизации",
         )
@@ -230,47 +236,24 @@ class App(ctk.CTk):
         if self._initial_token:
             self.entry_token.insert(0, self._initial_token)
 
-        # Горячие клавиши для токена
-        def _token_key_handler(event):
-            code = event.keycode
-            ctrl = (event.state & 0x4) != 0
+        self._bind_text_editing(self.entry_token)
 
-            if not ctrl:
-                return
-
-            if code == 86:  # Ctrl+V
-                try:
-                    text = self.clipboard_get()
-                    pos = self.entry_token.index("insert")
-                    self.entry_token.insert(pos, text)
-                except Exception:
-                    pass
-                return "break"
-
-            if code == 67:  # Ctrl+C
-                try:
-                    text = self.entry_token.get()
-                    self.clipboard_clear()
-                    self.clipboard_append(text)
-                except Exception:
-                    pass
-                return "break"
-
-            if code == 65:  # Ctrl+A
-                self.entry_token.select_range(0, "end")
-                self.entry_token.icursor("end")
-                return "break"
-
-        self.entry_token.bind("<KeyPress>", _token_key_handler)
+        self.button_paste_token = ctk.CTkButton(
+            self.frame_inputs,
+            text="Вставить",
+            width=100,
+            command=lambda: self._paste_into(self.entry_token),
+        )
+        self.button_paste_token.grid(row=1, column=1, padx=(5, 5), pady=(0, 8), sticky="e")
 
         # Кнопка "Получить токен"
         self.button_get_token = ctk.CTkButton(
             self.frame_inputs,
             text="Получить токен",
-            width=140,
+            width=150,
             command=self.open_token_page,
         )
-        self.button_get_token.grid(row=1, column=1, padx=(5, 5), pady=(0, 8), sticky="e")
+        self.button_get_token.grid(row=1, column=2, padx=(5, 5), pady=(0, 8), sticky="e")
 
         self.label_token_help = ctk.CTkLabel(
             self.frame_inputs,
@@ -278,7 +261,7 @@ class App(ctk.CTk):
             font=ctk.CTkFont(size=11),
             wraplength=560,
         )
-        self.label_token_help.grid(row=2, column=0, columnspan=2, sticky="w", padx=5, pady=(0, 10))
+        self.label_token_help.grid(row=2, column=0, columnspan=3, sticky="w", padx=5, pady=(0, 10))
 
         # peer_id
         self.label_peer = ctk.CTkLabel(self.frame_inputs, text="peer_id диалога:")
@@ -290,45 +273,22 @@ class App(ctk.CTk):
             placeholder_text="например, 12345678",
         )
         self.entry_peer.grid(row=4, column=0, sticky="w", padx=5, pady=(0, 5))
+        self._bind_text_editing(self.entry_peer)
 
-        def _peer_key_handler(event):
-            code = event.keycode
-            ctrl = (event.state & 0x4) != 0
-
-            if not ctrl:
-                return
-
-            if code == 86:  # Ctrl+V
-                try:
-                    text = self.clipboard_get()
-                    pos = self.entry_peer.index("insert")
-                    self.entry_peer.insert(pos, text)
-                except Exception:
-                    pass
-                return "break"
-
-            if code == 67:  # Ctrl+C
-                try:
-                    text = self.entry_peer.get()
-                    self.clipboard_clear()
-                    self.clipboard_append(text)
-                except Exception:
-                    pass
-                return "break"
-
-            if code == 65:  # Ctrl+A
-                self.entry_peer.select_range(0, "end")
-                self.entry_peer.icursor("end")
-                return "break"
-
-        self.entry_peer.bind("<KeyPress>", _peer_key_handler)
+        self.button_paste_peer = ctk.CTkButton(
+            self.frame_inputs,
+            text="Вставить",
+            width=100,
+            command=lambda: self._paste_into(self.entry_peer),
+        )
+        self.button_paste_peer.grid(row=4, column=1, padx=(5, 5), pady=(0, 5), sticky="w")
 
         self.label_peer_help = ctk.CTkLabel(
             self.frame_inputs,
             text="ЛС: id пользователя. Беседа: 2000000000 + chat_id.",
             font=ctk.CTkFont(size=11),
         )
-        self.label_peer_help.grid(row=5, column=0, columnspan=2, sticky="w", padx=5, pady=(0, 10))
+        self.label_peer_help.grid(row=5, column=0, columnspan=3, sticky="w", padx=5, pady=(0, 10))
 
         # ---------- Кнопки управления и прогресс ----------
         self.frame_controls = ctk.CTkFrame(self)
@@ -390,6 +350,10 @@ class App(ctk.CTk):
 
         self.stop_flag = False
         self.pause_flag = False
+        self._last_paste_at = 0.0
+
+        self.after(200, self.lift)
+        self.after(250, self.focus_force)
 
     # ===== Вспомогательные методы GUI =====
 
@@ -414,6 +378,130 @@ class App(ctk.CTk):
         except Exception as e:
             self.log(f"[WARN] Не удалось загрузить превью: {e}")
 
+    def _install_edit_menu(self):
+        """Меню Правка нужно на macOS: без него Command+V не доходит до поля."""
+        menubar = tk.Menu(self)
+        edit = tk.Menu(menubar, tearoff=0)
+        menubar.add_cascade(label="Правка", menu=edit)
+        edit.add_command(label="Вставить", accelerator="Command+V", command=self._paste_focused)
+        edit.add_command(label="Копировать", accelerator="Command+C", command=self._copy_focused)
+        edit.add_command(label="Вырезать", accelerator="Command+X", command=self._cut_focused)
+        edit.add_separator()
+        edit.add_command(label="Выделить всё", accelerator="Command+A", command=self._select_all_focused)
+        self.configure(menu=menubar)
+
+        self.bind_all("<Command-v>", self._paste_focused)
+        self.bind_all("<Command-V>", self._paste_focused)
+        self.bind_all("<Command-a>", self._select_all_focused)
+        self.bind_all("<Command-A>", self._select_all_focused)
+        self.bind_all("<Command-c>", self._copy_focused)
+        self.bind_all("<Command-C>", self._copy_focused)
+        self.bind_all("<Command-x>", self._cut_focused)
+        self.bind_all("<Command-X>", self._cut_focused)
+
+    def _focused_entry(self):
+        widget = self.focus_get()
+        for entry in (getattr(self, "entry_token", None), getattr(self, "entry_peer", None)):
+            if entry is None:
+                continue
+            if widget is entry or widget is getattr(entry, "_entry", None):
+                return entry
+        return getattr(self, "entry_token", None)
+
+    def _read_clipboard(self) -> str:
+        try:
+            text = self.clipboard_get()
+            if text:
+                return text
+        except Exception:
+            pass
+        if platform.system() == "Darwin":
+            try:
+                return subprocess.check_output(
+                    ["pbpaste"], stderr=subprocess.DEVNULL
+                ).decode("utf-8", errors="replace")
+            except Exception:
+                return ""
+        return ""
+
+    def _paste_into(self, entry):
+        now = time.monotonic()
+        if now - self._last_paste_at < 0.15:
+            return "break"
+        self._last_paste_at = now
+
+        text = self._read_clipboard()
+        if not text or entry is None:
+            self.log("[ERR] Буфер обмена пуст, вставлять нечего.")
+            return "break"
+        try:
+            if entry.select_present():
+                entry.delete("sel.first", "sel.last")
+        except Exception:
+            pass
+        entry.focus_set()
+        entry.insert("insert", text)
+        self.log("[INFO] Текст вставлен из буфера обмена.")
+        return "break"
+
+    def _paste_focused(self, _event=None):
+        return self._paste_into(self._focused_entry())
+
+    def _copy_focused(self, _event=None):
+        entry = self._focused_entry()
+        if entry is None:
+            return "break"
+        inner = getattr(entry, "_entry", entry)
+        try:
+            text = inner.selection_get()
+        except Exception:
+            text = entry.get()
+        if not text:
+            return "break"
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        return "break"
+
+    def _cut_focused(self, _event=None):
+        entry = self._focused_entry()
+        if entry is None:
+            return "break"
+        self._copy_focused()
+        try:
+            if entry.select_present():
+                entry.delete("sel.first", "sel.last")
+        except Exception:
+            pass
+        return "break"
+
+    def _select_all_focused(self, _event=None):
+        entry = self._focused_entry()
+        if entry is None:
+            return "break"
+        entry.select_range(0, "end")
+        entry.icursor("end")
+        return "break"
+
+    def _bind_text_editing(self, entry):
+        menu = tk.Menu(self, tearoff=0)
+        menu.add_command(label="Вставить", command=lambda: self._paste_into(entry))
+        menu.add_command(label="Выделить всё", command=lambda: self._select_entry(entry))
+
+        def popup(event):
+            entry.focus_set()
+            menu.tk_popup(event.x_root, event.y_root)
+            return "break"
+
+        entry.bind("<<Paste>>", lambda _event: self._paste_into(entry))
+        entry.bind("<Button-2>", popup)
+        entry.bind("<Button-3>", popup)
+        entry.bind("<Control-Button-1>", popup)
+
+    def _select_entry(self, entry):
+        entry.focus_set()
+        entry.select_range(0, "end")
+        entry.icursor("end")
+
     def open_token_page(self):
         webbrowser.open("https://vkhost.github.io", new=2)
         self.log("[INFO] Открыта страница для получения токена. Скопируйте всю ссылку после авторизации.")
@@ -422,6 +510,8 @@ class App(ctk.CTk):
         if os.path.exists(path):
             if os.name == "nt":
                 os.startfile(path)
+            elif platform.system() == "Darwin":
+                subprocess.Popen(["open", path])
             elif os.name == "posix":
                 subprocess.Popen(["xdg-open", path])
 
