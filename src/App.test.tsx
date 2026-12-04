@@ -1,0 +1,35 @@
+// @vitest-environment jsdom
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import App from "./App";
+
+describe("App Monochrome UI", () => {
+  it("renders sidebar navigation, switches across all 6 views, and toggles theme", () => {
+    render(<App />);
+
+    expect(screen.getByText("VK Local Archiver")).toBeTruthy();
+    expect(screen.getByText("Архивация диалогов")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Поиск и чаты/i }));
+    expect(screen.getByPlaceholderText(/Полнотекстовый поиск FTS5/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Голосовые/i }));
+    expect(screen.getByText("Голосовые сообщения и расшифровки")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Анализатор/i }));
+    expect(screen.getByText("Анализатор переписок")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Импорт ZIP/i }));
+    expect(screen.getByText("Импорт официального архива ВКонтакте (ZIP)")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Настройки/i }));
+    expect(screen.getByText("Настройки и безопасность")).toBeTruthy();
+
+    const themeBtn = screen.getByText("Тема интерфейса").closest("button")!;
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    fireEvent.click(themeBtn);
+    expect(document.documentElement.classList.contains("light")).toBe(true);
+    fireEvent.click(themeBtn);
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+  });
+});

@@ -1,19 +1,35 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+build/
+target/
+src-tauri/target/
+
+# Windows / Installer Binaries
+*.exe
+*.msi
+*.nsis
+*.spec
+
+# Python (legacy/tooling)
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
-
-.env
 .venv
 venv/
 env/
 
-build/
-dist/
-*.spec
+# Local Secrets, Configs & Archives (NEVER commit)
+.env
+.env.*
+config.json
+download_*/
+*.db
+*.db-wal
+*.db-shm
+*.part
 
 # IDE
 .vscode/
 .idea/
-
-config.json
