@@ -387,3 +387,44 @@ pub async fn import_vk_zip(
         .map_err(|e| AppError::Other(e.to_string()))?
         .map_err(Into::into)
 }
+
+pub(crate) fn is_allowed_external_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    matches!(
+        trimmed,
+        "https://vkhost.github.io/"
+            | "https://vkhost.github.io"
+            | "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver"
+            | "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases"
+            | "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases/latest"
+            | "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/blob/main/LICENSE"
+    )
+}
+
+#[tauri::command]
+pub async fn open_external_url(app: AppHandle, url: String) -> Result<(), SerializedError> {
+    let trimmed = url.trim();
+    if !is_allowed_external_url(trimmed) {
+        return Err(AppError::UnsafeUrl("Запрещено открывать этот внешний URL".into()).into());
+    }
+    app.opener()
+        .open_url(trimmed, None::<&str>)
+        .map_err(|e| AppError::Other(format!("Не удалось открыть браузер: {e}")).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_allowed_external_url;
+
+    #[test]
+    fn allows_only_whitelisted_https_urls() {
+        assert!(is_allowed_external_url("https://vkhost.github.io/"));
+        assert!(is_allowed_external_url("https://vkhost.github.io"));
+        assert!(is_allowed_external_url(
+            "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver"
+        ));
+        assert!(!is_allowed_external_url("http://vkhost.github.io/"));
+        assert!(!is_allowed_external_url("file:///C:/Windows/cmd.exe"));
+        assert!(!is_allowed_external_url("https://evil.example/"));
+    }
+}

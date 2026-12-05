@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { api } from "../api/tauri";
 import type { DialogAnalyticsDto, PeerRecord } from "../types/archive";
+import {
+  buildTimelineSeries,
+  extractTimelineYears,
+  summarizeTimeline,
+  type TimelineMode,
+} from "../utils/analytics";
 import { formatBytes, formatDuration, formatTimestamp, mediaTypeLabel } from "../utils/format";
 
 const WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
@@ -10,6 +16,8 @@ export const AnalyticsView: React.FC = () => {
   const [peerId, setPeerId] = useState<number | null>(null);
   const [data, setData] = useState<DialogAnalyticsDto | null>(null);
   const [loading, setLoading] = useState(false);
+  const [timelineMode, setTimelineMode] = useState<TimelineMode>("12m");
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
   useEffect(() => {
     api.archiveListPeers().then(setPeers).catch(() => {});
@@ -32,9 +40,27 @@ export const AnalyticsView: React.FC = () => {
     };
   }, [peerId]);
 
-  const maxTimeline = useMemo(
-    () => Math.max(1, ...(data?.timeline.map((t) => t.count) ?? [1])),
-    [data]
+  const availableYears = useMemo(
+    () => extractTimelineYears(data?.timeline ?? []),
+    [data?.timeline]
+  );
+
+  useEffect(() => {
+    if (!data) return;
+    setHoveredKey(null);
+    setTimelineMode(data.timeline.length > 12 ? "12m" : "all");
+  }, [data]);
+
+  const series = useMemo(
+    () => buildTimelineSeries(data?.timeline ?? [], timelineMode),
+    [data?.timeline, timelineMode]
+  );
+
+  const summary = useMemo(() => summarizeTimeline(series), [series]);
+
+  const hoveredBar = useMemo(
+    () => (hoveredKey ? series.find((b) => b.key === hoveredKey) ?? null : null),
+    [hoveredKey, series]
   );
 
   const maxHeat = useMemo(
@@ -56,6 +82,8 @@ export const AnalyticsView: React.FC = () => {
     data && data.voiceStats.totalCount > 0
       ? Math.round((data.voiceStats.transcribedCount / data.voiceStats.totalCount) * 100)
       : 0;
+
+  const labelStep = series.length <= 18 ? 1 : series.length <= 36 ? 2 : 3;
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-y-auto p-5 gap-4">
@@ -128,37 +156,174 @@ export const AnalyticsView: React.FC = () => {
             </div>
           </div>
 
-          {/* Timeline + Heatmap */}
-          <div className="grid grid-cols-12 gap-4">
-            <div className="col-span-6 mono-card p-4 space-y-3">
-              <div className="text-xs font-semibold">Активность по месяцам</div>
-              {data.timeline.length === 0 ? (
-                <div className="text-xs text-[var(--text-muted)]">Нет временных данных</div>
-              ) : (
-                <div className="flex items-end gap-1.5 h-40 pt-4 overflow-x-auto">
-                  {data.timeline.map((pt) => {
-                    const hPct = Math.max(4, Math.round((pt.count / maxTimeline) * 100));
+          {/* Full-width Monthly Activity */}
+          <div className="mono-card p-4 space-y-3">
+            <div className="flex items-start justify-between flex-wrap gap-3">
+              <div>
+                <div className="text-xs font-semibold">Активность по месяцам</div>
+                <div className="font-mono-num text-[11px] text-[var(--text-secondary)] mt-0.5">
+                  {hoveredBar ? (
+                    <>
+                      <span>{hoveredBar.fullLabel}: </span>
+                      <span className="text-[var(--text-primary)] font-semibold">
+                        {hoveredBar.count} сообщ.
+                      </span>
+                    </>
+                  ) : series.length > 0 ? (
+                    <>
+                      Всего: {summary.total} · В среднем:{" "}
+                      {summary.average}/{timelineMode === "years" ? "год" : "мес"}
+                      {summary.peak
+                        ? ` · Пик: ${summary.peak.fullLabel} (${summary.peak.count})`
+                        : ""}
+                    </>
+                  ) : (
+                    "Нет временных данных"
+                  )}
+                </div>
+              </div>
+
+              {data.timeline.length > 0 && (
+                <div className="flex items-center flex-wrap gap-1">
+                  {(
+                    [
+                      { id: "12m", label: "12 мес." },
+                      { id: "all", label: "Все" },
+                      { id: "years", label: "По годам" },
+                    ] as const
+                  ).map((tab) => {
+                    const active = timelineMode === tab.id;
                     return (
-                      <div
-                        key={pt.month}
-                        className="flex-1 min-w-[18px] h-full flex flex-col justify-end items-center gap-1"
-                        title={`${pt.month}: ${pt.count}`}
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setTimelineMode(tab.id)}
+                        className={`px-2 py-1 rounded-[4px] text-[11px] font-medium transition-colors ${
+                          active
+                            ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                            : "mono-btn-secondary text-[var(--text-secondary)]"
+                        }`}
                       >
-                        <div
-                          className="w-full bg-[var(--accent)] rounded-t-xs transition-all"
-                          style={{ height: `${hPct}%` }}
-                        />
-                        <span className="font-mono-num text-[9px] text-[var(--text-muted)] rotate-[-45deg] origin-top-left translate-y-2 whitespace-nowrap">
-                          {pt.month.slice(2)}
-                        </span>
-                      </div>
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                  {availableYears.slice(0, 6).map((yr) => {
+                    const active = timelineMode === yr;
+                    return (
+                      <button
+                        key={yr}
+                        type="button"
+                        onClick={() => setTimelineMode(yr)}
+                        className={`px-2 py-1 rounded-[4px] font-mono-num text-[11px] transition-colors ${
+                          active
+                            ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                            : "mono-btn-secondary text-[var(--text-secondary)]"
+                        }`}
+                      >
+                        {yr}
+                      </button>
                     );
                   })}
                 </div>
               )}
             </div>
 
-            <div className="col-span-6 mono-card p-4 space-y-3">
+            {series.length === 0 ? (
+              <div className="text-xs text-[var(--text-muted)] py-6">Нет временных данных</div>
+            ) : (
+              <div className="flex gap-2.5 items-stretch">
+                {/* Y-axis scale */}
+                <div className="w-9 shrink-0 h-44 flex flex-col justify-between items-end pr-1 font-mono-num text-[10px] text-[var(--text-muted)] select-none">
+                  <span>{summary.maxCount}</span>
+                  <span>{Math.round(summary.maxCount / 2)}</span>
+                  <span>0</span>
+                </div>
+
+                {/* Scrollable Plot + X-axis */}
+                <div className="flex-1 min-w-0 overflow-x-auto pb-1">
+                  <div className="min-w-full">
+                    {/* Bar Area */}
+                    <div className="relative h-44 flex items-end gap-1.5 border-b border-[var(--border)]">
+                      {/* Horizontal reference gridlines */}
+                      <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
+                        <div className="border-t border-dashed border-[var(--border)] opacity-60" />
+                        <div className="border-t border-dashed border-[var(--border)] opacity-60" />
+                        <div />
+                      </div>
+
+                      {series.map((pt) => {
+                        const isPeak = summary.peak?.key === pt.key;
+                        const isHovered = hoveredKey === pt.key;
+                        const hPct =
+                          pt.count === 0
+                            ? 2
+                            : Math.max(4, Math.round((pt.count / summary.maxCount) * 100));
+                        const showCountAbove =
+                          pt.count > 0 && (series.length <= 14 || isHovered || isPeak);
+
+                        return (
+                          <div
+                            key={pt.key}
+                            onMouseEnter={() => setHoveredKey(pt.key)}
+                            onMouseLeave={() => setHoveredKey(null)}
+                            title={`${pt.fullLabel}: ${pt.count}`}
+                            className="relative z-10 flex-1 min-w-[22px] max-w-[44px] h-full flex flex-col justify-end items-center cursor-default"
+                          >
+                            {showCountAbove && (
+                              <span className="font-mono-num text-[9px] text-[var(--text-secondary)] mb-0.5 leading-none">
+                                {pt.count}
+                              </span>
+                            )}
+                            <div
+                              className="w-full max-w-[28px] rounded-t-[3px] transition-all"
+                              style={{
+                                height: `${hPct}%`,
+                                backgroundColor: "var(--accent)",
+                                opacity:
+                                  pt.count === 0
+                                    ? 0.15
+                                    : isHovered || isPeak
+                                      ? 1
+                                      : 0.78,
+                              }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* X-axis Labels (separate row so labels never clip) */}
+                    <div className="flex items-start gap-1.5 pt-1.5">
+                      {series.map((pt, idx) => {
+                        const showLabel =
+                          idx % labelStep === 0 || idx === series.length - 1;
+                        return (
+                          <div
+                            key={pt.key}
+                            className="flex-1 min-w-[22px] max-w-[44px] flex flex-col items-center text-center"
+                          >
+                            <span className="font-mono-num text-[10px] text-[var(--text-secondary)] leading-tight whitespace-nowrap">
+                              {showLabel ? pt.label : ""}
+                            </span>
+                            {pt.yearMarker && (
+                              <span className="font-mono-num text-[9px] text-[var(--text-muted)] leading-tight mt-0.5">
+                                {pt.yearMarker}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Row 2: Heatmap + Attachment Breakdown */}
+          <div className="grid grid-cols-12 gap-4">
+            <div className="col-span-7 mono-card p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold">Тепловая карта (7 × 24)</span>
                 <span className="font-mono-num text-[10px] text-[var(--text-muted)]">UTC</span>
@@ -197,11 +362,28 @@ export const AnalyticsView: React.FC = () => {
                 ))}
               </div>
             </div>
+
+            <div className="col-span-5 mono-card p-4 space-y-2.5">
+              <div className="text-xs font-semibold">Типы вложений и объём</div>
+              <div className="divide-y divide-[var(--border)]">
+                {data.attachmentBreakdown.map((a) => (
+                  <div
+                    key={a.attType}
+                    className="py-1.5 flex items-center justify-between text-xs"
+                  >
+                    <span>{mediaTypeLabel(a.attType)}</span>
+                    <span className="font-mono-num text-[11px] text-[var(--text-secondary)]">
+                      {a.downloadedCount}/{a.count} · {formatBytes(a.totalBytes)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
 
-          {/* Participants, Attachments, Top Keywords */}
+          {/* Row 3: Participants + Top Keywords */}
           <div className="grid grid-cols-12 gap-4 pb-4">
-            <div className="col-span-5 mono-card p-4 space-y-2.5">
+            <div className="col-span-7 mono-card p-4 space-y-2.5">
               <div className="text-xs font-semibold">Участники</div>
               <div className="space-y-2">
                 {data.participants.map((p) => {
@@ -223,24 +405,7 @@ export const AnalyticsView: React.FC = () => {
               </div>
             </div>
 
-            <div className="col-span-4 mono-card p-4 space-y-2.5">
-              <div className="text-xs font-semibold">Типы вложений и объём</div>
-              <div className="divide-y divide-[var(--border)]">
-                {data.attachmentBreakdown.map((a) => (
-                  <div
-                    key={a.attType}
-                    className="py-1.5 flex items-center justify-between text-xs"
-                  >
-                    <span>{mediaTypeLabel(a.attType)}</span>
-                    <span className="font-mono-num text-[11px] text-[var(--text-secondary)]">
-                      {a.downloadedCount}/{a.count} · {formatBytes(a.totalBytes)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="col-span-3 mono-card p-4 space-y-2.5">
+            <div className="col-span-5 mono-card p-4 space-y-2.5">
               <div className="text-xs font-semibold">Частые слова</div>
               <div className="space-y-1.5">
                 {data.topKeywords.slice(0, 12).map((kw) => {

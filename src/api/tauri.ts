@@ -106,6 +106,7 @@ export const api = {
 
   importVkZip: (zipPath: string) =>
     invoke<ImportSummary>("import_vk_zip", { zipPath }),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
 
   onSyncProgress: (cb: (ev: SyncProgressEvent) => void): Promise<UnlistenFn> =>
     hasTauriRuntime()

@@ -10,6 +10,7 @@ import {
   Sun,
 } from "lucide-react";
 import type { AppView, AuthStatusDto } from "../types/archive";
+import { api } from "../api/tauri";
 import pkg from "../../package.json";
 
 interface LayoutProps {
@@ -135,6 +136,21 @@ export const Layout: React.FC<LayoutProps> = ({
               )}
             </span>
           </button>
+
+          <div className="flex items-center justify-between px-1 text-[10px] text-[var(--text-muted)]">
+            <button
+              type="button"
+              onClick={() =>
+                api
+                  .openExternalUrl("https://github.com/ItsLouan/VK-Dialog-Photo-Archiver")
+                  .catch(() => {})
+              }
+              className="hover:text-[var(--text-primary)] transition-colors cursor-pointer bg-transparent border-0 p-0 text-[10px] text-[var(--text-muted)]"
+            >
+              by ItsLouan
+            </button>
+            <span className="font-mono-num">MIT</span>
+          </div>
         </div>
       </aside>
 

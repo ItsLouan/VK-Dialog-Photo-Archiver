@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   ClipboardPaste,
+  ExternalLink,
   FolderOpen,
   KeyRound,
   LogOut,
@@ -9,6 +10,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
+import pkg from "../../package.json";
 import { api } from "../api/tauri";
 import type { AppSettings, AuthStatusDto } from "../types/archive";
 import { formatError } from "../utils/format";
@@ -28,8 +30,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [tokenInput, setTokenInput] = useState("");
   const [rememberToken, setRememberToken] = useState(settings.rememberToken);
-  const [pkceClientId, setPkceClientId] = useState("");
-  const [pkceScope, setPkceScope] = useState("photos,docs,video,audio");
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -101,19 +101,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const handlePkceLogin = async () => {
-    setBusy(true);
-    setStatusMsg(null);
-    try {
-      const next = await api.authStartPkce(pkceClientId, pkceScope, rememberToken);
-      onAuthChange(next);
-      onSettingsChange({ ...settings, rememberToken });
-      setStatusMsg("Авторизация VK ID завершена.");
-    } catch (e) {
-      setStatusMsg(formatError(e));
-    } finally {
-      setBusy(false);
-    }
+  const handleOpenExternal = (url: string) => {
+    api.openExternalUrl(url).catch((e) => setStatusMsg(formatError(e)));
   };
 
   const handleLogout = async () => {
@@ -230,22 +219,50 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        {/* Step-by-step Token Guide (fixes Issue #2) */}
-        <div className="mono-elevated p-3.5 space-y-2 text-xs text-[var(--text-secondary)]">
-          <div className="font-semibold text-[var(--text-primary)]">
-            Как получить рабочий токен для диалогов (обновление инструкции)
+        {/* Step-by-step Token Guide */}
+        <div className="mono-elevated p-3.5 space-y-2.5 text-xs text-[var(--text-secondary)]">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="font-semibold text-[var(--text-primary)]">
+              Как получить токен для входа
+            </div>
+            <button
+              type="button"
+              onClick={() => handleOpenExternal("https://vkhost.github.io/")}
+              className="mono-btn-secondary px-2.5 py-1 text-[11px] flex items-center gap-1.5"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>Открыть vkhost.github.io</span>
+            </button>
           </div>
-          <p className="m-0 text-[11px] leading-relaxed">
-            Пресеты <strong>VK Admin</strong> и <strong>Kate Mobile</strong> на сторонних сайтах
-            больше не дают доступ к личным сообщениям (VK ограничил их для сторонних клиентов).
-            Для архивации переписок используйте токен активной веб-сессии <strong>vk.com</strong>{" "}
-            в вашем основном браузере или официальный <strong>Импорт ZIP</strong> без токена.
-          </p>
-          <ol className="list-decimal pl-5 space-y-1 m-0 text-[11px]">
-            <li>Откройте <strong>vk.com</strong> в вашем основном браузере (вы уже авторизованы).</li>
-            <li>Скопируйте ваш <code className="font-mono-num">access_token</code> (или полную URL-строку с <code className="font-mono-num">#access_token=...</code>).</li>
-            <li>Нажмите кнопку «Вставить из буфера и войти» — приложение проверит права и сразу очистит буфер обмена.</li>
+          <ol className="list-decimal pl-5 space-y-1 m-0 text-[11px] leading-relaxed">
+            <li>
+              Откройте в браузере{" "}
+              <code className="font-mono-num text-[var(--text-primary)]">
+                https://vkhost.github.io/
+              </code>{" "}
+              (кнопка выше).
+            </li>
+            <li>
+              Нажмите кнопку <strong className="text-[var(--text-primary)]">vk.com</strong> и
+              подтвердите доступ (<strong className="text-[var(--text-primary)]">«Разрешить»</strong>).
+            </li>
+            <li>
+              После перенаправления скопируйте{" "}
+              <strong className="text-[var(--text-primary)]">всю адресную строку</strong> браузера (
+              <code className="font-mono-num">
+                https://oauth.vk.com/blank.html#access_token=...
+              </code>
+              ).
+            </li>
+            <li>
+              Нажмите <strong className="text-[var(--text-primary)]">«Из буфера»</strong> (или
+              вставьте ссылку ниже и нажмите «Войти») — приложение извлечёт токен, проверит доступ
+              к диалогам и очистит буфер обмена.
+            </li>
           </ol>
+          <p className="m-0 text-[11px] text-[var(--text-muted)]">
+            Для работы без токена используйте вкладку «Импорт ZIP» с официальным архивом ВКонтакте.
+          </p>
         </div>
 
         <div className="space-y-2.5">
@@ -286,39 +303,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
             <span>Сохранять токен в защищённом системном хранилище (Windows Credential Manager)</span>
           </label>
-        </div>
-
-        <div className="border-t border-[var(--border)] pt-4 space-y-2.5">
-          <div className="text-xs font-medium">Официальный вход VK ID OAuth 2.1 + PKCE (Loopback)</div>
-          <p className="text-[11px] text-[var(--text-muted)] m-0">
-            Используется собственный App ID из кабинета VK ID. Примечание: доступ к API{" "}
-            <code className="font-mono-num">messages</code> ограничен политикой VK для сторонних
-            приложений — для полной истории без ограничений используйте «Импорт ZIP».
-          </p>
-          <div className="grid grid-cols-12 gap-2">
-            <input
-              type="text"
-              value={pkceClientId}
-              onChange={(e) => setPkceClientId(e.target.value)}
-              placeholder="VK ID App ID (цифры)"
-              className="mono-input col-span-4 px-2.5 py-1.5 text-xs font-mono-num"
-            />
-            <input
-              type="text"
-              value={pkceScope}
-              onChange={(e) => setPkceScope(e.target.value)}
-              placeholder="scope"
-              className="mono-input col-span-5 px-2.5 py-1.5 text-xs font-mono-num"
-            />
-            <button
-              type="button"
-              onClick={handlePkceLogin}
-              disabled={busy || !pkceClientId.trim()}
-              className="mono-btn-secondary col-span-3 px-3 py-1.5 text-xs"
-            >
-              Войти через VK ID
-            </button>
-          </div>
         </div>
       </div>
 
@@ -416,6 +400,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>Сохранять исходный .heic файл рядом с .jpg</span>
             </label>
           )}
+        </div>
+      </div>
+
+      {/* About & Usage */}
+      <div className="mono-card p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="text-xs font-semibold uppercase tracking-wider">
+            О приложении и использовании
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              handleOpenExternal("https://github.com/ItsLouan/VK-Dialog-Photo-Archiver")
+            }
+            className="mono-btn-secondary px-2.5 py-1 text-[11px] flex items-center gap-1.5"
+          >
+            <ExternalLink className="w-3 h-3" />
+            <span>Открыть GitHub</span>
+          </button>
+        </div>
+        <div className="text-xs text-[var(--text-secondary)] space-y-1.5 leading-relaxed">
+          <p className="m-0">
+            <strong className="text-[var(--text-primary)]">VK Local Archiver v{pkg.version}</strong>{" "}
+            — разработчик{" "}
+            <strong className="text-[var(--text-primary)]">ItsLouan</strong>.
+          </p>
+          <p className="m-0 text-[11px]">
+            Свободное ПО с открытым исходным кодом под лицензией{" "}
+            <strong className="text-[var(--text-primary)]">MIT</strong>: разрешено бесплатное
+            личное использование, изучение, модификация и распространение с сохранением указания
+            автора.
+          </p>
+          <p className="m-0 text-[11px] text-[var(--text-muted)]">
+            Приложение работает полностью локально на вашем устройстве: переписки, медиафайлы и
+            токен не передаются на сторонние серверы.
+          </p>
         </div>
       </div>
     </div>

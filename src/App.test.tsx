@@ -24,9 +24,11 @@ describe("App Monochrome UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Настройки/i }));
     expect(screen.getByText("Настройки и безопасность")).toBeTruthy();
-    expect(
-      screen.getByText(/Как получить рабочий токен для диалогов/i)
-    ).toBeTruthy();
+    expect(screen.getByText(/Как получить токен для входа/i)).toBeTruthy();
+    expect(screen.getByText(/Открыть vkhost\.github\.io/i)).toBeTruthy();
+    expect(screen.getByText(/О приложении и использовании/i)).toBeTruthy();
+    expect(screen.getAllByText(/ItsLouan/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Войти через VK ID/i)).toBeNull();
     expect(
       screen.getByText(/Конвертировать HEIC-фотографии из документов в JPG/i)
     ).toBeTruthy();

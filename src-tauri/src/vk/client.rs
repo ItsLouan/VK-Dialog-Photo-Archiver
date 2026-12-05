@@ -361,7 +361,7 @@ impl VkApiClient {
             Err(AppError::VkApi { code: 15 | 1051, .. }) => TokenCapabilitiesDto {
                 can_read_messages: false,
                 messages_diagnostic: Some(
-                    "Токен не имеет доступа к сообщениям (VK ограничил доступ для Kate Mobile, VK Admin и стандартных VK ID). Для архивации диалогов нужен токен веб-сессии vk.com или импорт официального ZIP-архива."
+                    "У этого токена нет доступа к личным сообщениям. Получите токен на vkhost.github.io (кнопка vk.com) или используйте «Импорт ZIP»."
                         .to_string(),
                 ),
             },

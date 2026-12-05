@@ -87,6 +87,7 @@ pub fn run() {
             commands::archive_get_analytics,
             commands::archive_export_dialog,
             commands::import_vk_zip,
+            commands::open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
