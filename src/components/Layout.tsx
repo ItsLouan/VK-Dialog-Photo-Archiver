@@ -6,21 +6,15 @@ import {
   DownloadCloud,
   FileArchive,
   FolderSearch,
-  Moon,
-  Palette,
   Settings,
-  Sun,
 } from "lucide-react";
 import type { AppView, AuthStatusDto, UpdateInfoDto } from "../types/archive";
 import { api } from "../api/tauri";
-import { getThemePreset, type ThemeId } from "../utils/themes";
 import pkg from "../../package.json";
 
 interface LayoutProps {
   activeView: AppView;
   onNavigate: (v: AppView) => void;
-  theme: ThemeId;
-  onToggleTheme: () => void;
   auth: AuthStatusDto | null;
   syncState: string;
   updateInfo?: UpdateInfoDto | null;
@@ -39,14 +33,11 @@ const NAV_ITEMS: { id: AppView; label: string; icon: React.ComponentType<{ class
 export const Layout: React.FC<LayoutProps> = ({
   activeView,
   onNavigate,
-  theme,
-  onToggleTheme,
   auth,
   syncState,
   updateInfo,
   children,
 }) => {
-  const themePreset = getThemePreset(theme);
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--text-primary)]">
       {/* Monochrome Sidebar Rail */}
@@ -135,25 +126,6 @@ export const Layout: React.FC<LayoutProps> = ({
               <span className="text-[10px] text-[var(--text-muted)]">Обновить</span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="w-full mono-btn-secondary px-3 py-1.5 text-xs flex items-center justify-between"
-            title="Переключить тему оформления"
-          >
-            <span>Тема</span>
-            <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
-              {theme === "dark" ? (
-                <Moon className="w-3.5 h-3.5" />
-              ) : theme === "light" ? (
-                <Sun className="w-3.5 h-3.5" />
-              ) : (
-                <Palette className="w-3.5 h-3.5" />
-              )}
-              <span>{themePreset.shortName}</span>
-            </span>
-          </button>
 
           <div className="flex items-center justify-between px-1 text-[10px] text-[var(--text-muted)]">
             <button

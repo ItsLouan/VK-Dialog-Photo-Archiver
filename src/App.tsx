@@ -11,7 +11,7 @@ import type {
   SyncProgressEvent,
   UpdateInfoDto,
 } from "./types/archive";
-import { applyThemeClass, getNextThemeId, type ThemeId } from "./utils/themes";
+import { applyThemeClass } from "./utils/themes";
 import { AnalyticsView } from "./views/AnalyticsView";
 import { ExplorerView } from "./views/ExplorerView";
 import { ImportView } from "./views/ImportView";
@@ -132,24 +132,10 @@ export const App: React.FC = () => {
     applyThemeClass(next.theme);
   };
 
-  const handleToggleTheme = async () => {
-    const nextTheme: ThemeId = getNextThemeId(settings.theme);
-    applyThemeClass(nextTheme);
-    const updated = { ...settings, theme: nextTheme };
-    setSettings(updated);
-    try {
-      await api.settingsUpdate(updated);
-    } catch {
-      // ignore offline/preview toggle save errors
-    }
-  };
-
   return (
     <Layout
       activeView={view}
       onNavigate={setView}
-      theme={settings.theme}
-      onToggleTheme={handleToggleTheme}
       auth={auth}
       syncState={progress.state}
       updateInfo={updateInfo}

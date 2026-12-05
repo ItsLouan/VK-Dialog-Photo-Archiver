@@ -43,6 +43,20 @@ html.monokai {
   --subtle-hover: rgba(248, 248, 242, 0.06);
 }
 
+html.monokai-pink {
+  --bg: #1e1c1f;
+  --surface: #272429;
+  --elevated: #312d34;
+  --border: #413a44;
+  --border-strong: #5a4e5f;
+  --text-primary: #fdf7fa;
+  --text-secondary: #d7c7d1;
+  --text-muted: #9b8896;
+  --accent: #ff4f93;
+  --accent-fg: #1a161b;
+  --subtle-hover: rgba(255, 79, 147, 0.1);
+}
+
 html.dracula {
   --bg: #1e1f29;
   --surface: #282a36;

@@ -262,11 +262,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleUpdateLimits = async (patch: Partial<AppSettings>) => {
+    const optimistic = { ...settings, ...patch };
+    onSettingsChange(optimistic);
     try {
-      const updated = await api.settingsUpdate({ ...settings, ...patch });
+      const updated = await api.settingsUpdate(optimistic);
       onSettingsChange(updated);
     } catch (e) {
-      setStatusMsg(formatError(e));
+      if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+        setStatusMsg(formatError(e));
+      }
     }
   };
 
@@ -518,7 +522,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Palette className="w-4 h-4" />
           <span>Тема оформления</span>
         </div>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           {THEME_PRESETS.map((preset) => {
             const active = settings.theme === preset.id;
             return (

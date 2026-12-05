@@ -2,6 +2,7 @@ export type ThemeId =
   | "dark"
   | "light"
   | "monokai"
+  | "monokai-pink"
   | "dracula"
   | "nord"
   | "tokyo-night"
@@ -38,6 +39,13 @@ export const THEME_PRESETS: ThemePreset[] = [
     shortName: "Monokai",
     isLight: false,
     preview: ["#1e1f1c", "#272822", "#a6e22e"],
+  },
+  {
+    id: "monokai-pink",
+    name: "Monokai Pink",
+    shortName: "Monokai Pink",
+    isLight: false,
+    preview: ["#1e1c1f", "#272429", "#ff4f93"],
   },
   {
     id: "dracula",

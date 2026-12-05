@@ -18,6 +18,7 @@ pub const VALID_THEMES: &[&str] = &[
     "dark",
     "light",
     "monokai",
+    "monokai-pink",
     "dracula",
     "nord",
     "tokyo-night",
@@ -174,6 +175,10 @@ mod tests {
         monokai_cfg.theme = "monokai".into();
         let saved_monokai = save_settings_to_path(&cfg_path, &monokai_cfg).unwrap();
         assert_eq!(saved_monokai.theme, "monokai");
+
+        monokai_cfg.theme = "monokai-pink".into();
+        let saved_pink = save_settings_to_path(&cfg_path, &monokai_cfg).unwrap();
+        assert_eq!(saved_pink.theme, "monokai-pink");
     }
 
     #[test]
