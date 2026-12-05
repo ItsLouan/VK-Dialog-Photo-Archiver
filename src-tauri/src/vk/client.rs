@@ -1,3 +1,4 @@
+use crate::auth::TokenCapabilitiesDto;
 use crate::db::queries::{PeerRecord, UserRecord};
 use crate::error::{redact_sensitive, AppError};
 use crate::vk::rate_limiter::TokenBucketRateLimiter;
@@ -37,6 +38,17 @@ impl VkApiClient {
         method: &str,
         params: &[(&str, String)],
     ) -> Result<Value, AppError> {
+        self.call_method_with_captcha(token, method, params, None)
+            .await
+    }
+
+    pub async fn call_method_with_captcha(
+        &self,
+        token: &str,
+        method: &str,
+        params: &[(&str, String)],
+        captcha: Option<(&str, &str)>,
+    ) -> Result<Value, AppError> {
         let url = format!("{VK_API_BASE}{method}");
         let mut attempt = 0u32;
 
@@ -44,9 +56,13 @@ impl VkApiClient {
             attempt += 1;
             self.limiter.acquire().await;
 
-            let mut form: Vec<(&str, &str)> = Vec::with_capacity(params.len() + 1);
+            let mut form: Vec<(&str, &str)> = Vec::with_capacity(params.len() + 3);
             for (k, v) in params {
                 form.push((*k, v.as_str()));
+            }
+            if let Some((sid, key)) = captcha {
+                form.push(("captcha_sid", sid));
+                form.push(("captcha_key", key));
             }
             form.push(("v", VK_API_VERSION));
 
@@ -206,6 +222,15 @@ impl VkApiClient {
     }
 
     pub async fn resolve_peer(&self, token: &str, peer_id: i64) -> Result<PeerRecord, AppError> {
+        self.resolve_peer_with_captcha(token, peer_id, None).await
+    }
+
+    pub async fn resolve_peer_with_captcha(
+        &self,
+        token: &str,
+        peer_id: i64,
+        captcha: Option<(&str, &str)>,
+    ) -> Result<PeerRecord, AppError> {
         if peer_id == 0 || peer_id == 2_000_000_000 {
             return Err(AppError::InvalidPeerId(format!(
                 "Недопустимый peer_id={peer_id}"
@@ -215,10 +240,11 @@ impl VkApiClient {
 
         if peer_id > 2_000_000_000 {
             let resp = self
-                .call_method(
+                .call_method_with_captcha(
                     token,
                     "messages.getConversationsById",
                     &[("peer_ids", peer_id.to_string())],
+                    captcha,
                 )
                 .await?;
             let conv = resp
@@ -252,13 +278,14 @@ impl VkApiClient {
         if peer_id < 0 {
             let gid = peer_id.unsigned_abs();
             let resp = self
-                .call_method(
+                .call_method_with_captcha(
                     token,
                     "groups.getById",
                     &[
                         ("group_id", gid.to_string()),
                         ("fields", "photo_100,screen_name".to_string()),
                     ],
+                    captcha,
                 )
                 .await?;
             let g_val = resp
@@ -287,13 +314,14 @@ impl VkApiClient {
         }
 
         let resp = self
-            .call_method(
+            .call_method_with_captcha(
                 token,
                 "users.get",
                 &[
                     ("user_ids", peer_id.to_string()),
                     ("fields", "photo_100,screen_name".to_string()),
                 ],
+                captcha,
             )
             .await?;
         let u_val = resp.as_array().and_then(|a| a.first());
@@ -321,6 +349,29 @@ impl VkApiClient {
         })
     }
 
+    pub async fn check_messages_access(&self, token: &str) -> TokenCapabilitiesDto {
+        match self
+            .call_method(token, "messages.getConversations", &[("count", "1".to_string())])
+            .await
+        {
+            Ok(_) => TokenCapabilitiesDto {
+                can_read_messages: true,
+                messages_diagnostic: None,
+            },
+            Err(AppError::VkApi { code: 15 | 1051, .. }) => TokenCapabilitiesDto {
+                can_read_messages: false,
+                messages_diagnostic: Some(
+                    "Токен не имеет доступа к сообщениям (VK ограничил доступ для Kate Mobile, VK Admin и стандартных VK ID). Для архивации диалогов нужен токен веб-сессии vk.com или импорт официального ZIP-архива."
+                        .to_string(),
+                ),
+            },
+            Err(e) => TokenCapabilitiesDto {
+                can_read_messages: false,
+                messages_diagnostic: Some(redact_sensitive(&e.to_string())),
+            },
+        }
+    }
+
     pub async fn get_history_page(
         &self,
         token: &str,
@@ -328,6 +379,19 @@ impl VkApiClient {
         offset: i64,
         count: i64,
         start_message_id: Option<i64>,
+    ) -> Result<Value, AppError> {
+        self.get_history_page_with_captcha(token, peer_id, offset, count, start_message_id, None)
+            .await
+    }
+
+    pub async fn get_history_page_with_captcha(
+        &self,
+        token: &str,
+        peer_id: i64,
+        offset: i64,
+        count: i64,
+        start_message_id: Option<i64>,
+        captcha: Option<(&str, &str)>,
     ) -> Result<Value, AppError> {
         let mut params = vec![
             ("peer_id", peer_id.to_string()),
@@ -339,8 +403,113 @@ impl VkApiClient {
         if let Some(smid) = start_message_id {
             params.push(("start_message_id", smid.to_string()));
         }
-        self.call_method(token, "messages.getHistory", &params).await
+        self.call_method_with_captcha(token, "messages.getHistory", &params, captcha)
+            .await
     }
+
+    pub async fn get_videos_batch(
+        &self,
+        token: &str,
+        video_specs: &[String],
+        captcha: Option<(&str, &str)>,
+    ) -> Result<Vec<Value>, AppError> {
+        if video_specs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let joined = video_specs.join(",");
+        let resp = self
+            .call_method_with_captcha(
+                token,
+                "video.get",
+                &[
+                    ("videos", joined),
+                    ("count", video_specs.len().clamp(1, 200).to_string()),
+                    ("extended", "0".to_string()),
+                ],
+                captcha,
+            )
+            .await?;
+        Ok(resp
+            .get("items")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum VideoResolvedTarget {
+    DirectMp4 { url: String, quality: String },
+    HlsPlaylist { url: String },
+    ExternalOnly { external_url: Option<String> },
+}
+
+pub fn extract_video_download_target(video_val: &Value) -> VideoResolvedTarget {
+    if let Some(files) = video_val.get("files") {
+        for key in [
+            "mp4_2160",
+            "mp4_1440",
+            "mp4_1080",
+            "mp4_720",
+            "mp4_480",
+            "mp4_360",
+            "mp4_240",
+        ] {
+            if let Some(url) = files.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                return VideoResolvedTarget::DirectMp4 {
+                    url: url.to_string(),
+                    quality: key.to_string(),
+                };
+            }
+        }
+        for key in ["hls", "hls_ondemand"] {
+            if let Some(url) = files.get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                return VideoResolvedTarget::HlsPlaylist {
+                    url: url.to_string(),
+                };
+            }
+        }
+        if let Some(ext) = files
+            .get("external")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            return VideoResolvedTarget::ExternalOnly {
+                external_url: Some(ext.to_string()),
+            };
+        }
+    }
+    VideoResolvedTarget::ExternalOnly {
+        external_url: video_val
+            .get("player")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+    }
+}
+
+pub fn extract_video_preview_url(video_val: &Value) -> Option<String> {
+    if let Some(arr) = video_val.get("image").and_then(|v| v.as_array()) {
+        if let Some(best) = arr
+            .iter()
+            .filter(|i| i.get("url").and_then(|u| u.as_str()).is_some_and(|s| !s.is_empty()))
+            .max_by_key(|i| {
+                i.get("width").and_then(|w| w.as_i64()).unwrap_or(0)
+                    * i.get("height").and_then(|h| h.as_i64()).unwrap_or(0)
+            })
+        {
+            return best.get("url").and_then(|u| u.as_str()).map(|s| s.to_string());
+        }
+    }
+    for key in ["first_frame_800", "first_frame_320", "photo_800", "photo_320"] {
+        if let Some(u) = video_val
+            .get(key)
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            return Some(u.to_string());
+        }
+    }
+    None
 }
 
 pub fn extract_users_from_extended(resp: &Value) -> Vec<UserRecord> {

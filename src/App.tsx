@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./api/tauri";
+import { CaptchaModal } from "./components/CaptchaModal";
 import { Layout } from "./components/Layout";
 import type {
   AppSettings,
   AppView,
   AuthStatusDto,
+  CaptchaPromptEvent,
   SyncLogEvent,
   SyncProgressEvent,
 } from "./types/archive";
@@ -30,6 +32,8 @@ const DEFAULT_SETTINGS: AppSettings = {
     "graffiti",
     "sticker",
   ],
+  convertHeicToJpg: true,
+  keepOriginalHeic: true,
 };
 
 const INITIAL_PROGRESS: SyncProgressEvent = {
@@ -53,6 +57,13 @@ export const App: React.FC = () => {
   const [auth, setAuth] = useState<AuthStatusDto | null>(null);
   const [progress, setProgress] = useState<SyncProgressEvent>(INITIAL_PROGRESS);
   const [logs, setLogs] = useState<SyncLogEvent[]>([]);
+  const [captcha, setCaptcha] = useState<CaptchaPromptEvent | null>(null);
+
+  useEffect(() => {
+    if (["stopped", "completed", "error", "idle"].includes(progress.state)) {
+      setCaptcha(null);
+    }
+  }, [progress.state]);
 
   useEffect(() => {
     applyThemeClass(DEFAULT_SETTINGS.theme);
@@ -76,6 +87,7 @@ export const App: React.FC = () => {
     let disposed = false;
     let unlistenProgress: (() => void) | null = null;
     let unlistenLog: (() => void) | null = null;
+    let unlistenCaptcha: (() => void) | null = null;
 
     api.onSyncProgress(setProgress).then((fn) => {
       if (disposed) fn();
@@ -89,11 +101,16 @@ export const App: React.FC = () => {
         if (disposed) fn();
         else unlistenLog = fn;
       });
+    api.onSyncCaptcha(setCaptcha).then((fn) => {
+      if (disposed) fn();
+      else unlistenCaptcha = fn;
+    });
 
     return () => {
       disposed = true;
       unlistenProgress?.();
       unlistenLog?.();
+      unlistenCaptcha?.();
     };
   }, []);
 
@@ -148,6 +165,15 @@ export const App: React.FC = () => {
           settings={settings}
           onAuthChange={setAuth}
           onSettingsChange={handleSettingsChange}
+        />
+      )}
+      {captcha && (
+        <CaptchaModal
+          captcha={captcha}
+          onSubmit={(sid, key) => {
+            setCaptcha(null);
+            api.syncSubmitCaptcha(sid, key).catch(() => {});
+          }}
         />
       )}
     </Layout>

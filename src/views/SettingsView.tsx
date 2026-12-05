@@ -1,6 +1,14 @@
 import React, { useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, KeyRound, LogOut, ShieldCheck } from "lucide-react";
+import {
+  ClipboardPaste,
+  FolderOpen,
+  KeyRound,
+  LogOut,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import { api } from "../api/tauri";
 import type { AppSettings, AuthStatusDto } from "../types/archive";
 import { formatError } from "../utils/format";
@@ -29,15 +37,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setRememberToken(settings.rememberToken);
   }, [settings.rememberToken]);
 
-  const handleTokenLogin = async () => {
+  const handleTokenLogin = async (rawVal?: string): Promise<boolean> => {
+    const val = (rawVal ?? tokenInput).trim();
+    if (!val) return false;
     setBusy(true);
     setStatusMsg(null);
     try {
-      const next = await api.authLoginToken(tokenInput, rememberToken);
+      const next = await api.authLoginToken(val, rememberToken);
       onAuthChange(next);
       onSettingsChange({ ...settings, rememberToken });
       setTokenInput("");
-      setStatusMsg("Вход выполнен успешно.");
+      setStatusMsg(
+        next.capabilities.canReadMessages
+          ? "Вход выполнен. Доступ к диалогам подтверждён."
+          : "Вход выполнен, но токен не имеет прав на личные сообщения (см. диагностику ниже)."
+      );
+      return true;
+    } catch (e) {
+      setStatusMsg(formatError(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePasteFromClipboard = async () => {
+    setStatusMsg(null);
+    try {
+      const clip = (await navigator.clipboard.readText()).trim();
+      if (!clip) {
+        setStatusMsg("Буфер обмена пуст.");
+        return;
+      }
+      const ok = await handleTokenLogin(clip);
+      if (ok) {
+        // Clear clipboard after extracting token so sensitive data does not linger
+        try {
+          await navigator.clipboard.writeText("");
+        } catch {
+          // ignore clipboard write restrictions
+        }
+      }
+    } catch {
+      setStatusMsg("Не удалось прочитать буфер обмена. Вставьте токен вручную в поле ниже.");
+    }
+  };
+
+  const handleRecheckPermissions = async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const next = await api.authCheckPermissions();
+      onAuthChange(next);
+      setStatusMsg(
+        next.capabilities.canReadMessages
+          ? "Права подтверждены: чтение диалогов и вложений доступно."
+          : "Токен активен, но доступ к диалогам ограничен."
+      );
     } catch (e) {
       setStatusMsg(formatError(e));
     } finally {
@@ -109,7 +165,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {statusMsg && <div className="mono-card px-3.5 py-2.5 text-xs">{statusMsg}</div>}
 
-      {/* Auth Section */}
+      {/* Auth Section & Token Setup Wizard */}
       <div className="mono-card p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider">
@@ -117,51 +173,109 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span>Авторизация ВКонтакте</span>
           </div>
           {auth?.authenticated && (
-            <button
-              type="button"
-              onClick={handleLogout}
-              disabled={busy}
-              className="mono-btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Выйти и забыть токен</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleRecheckPermissions}
+                disabled={busy}
+                className="mono-btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Проверить права</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={busy}
+                className="mono-btn-secondary px-2.5 py-1 text-xs flex items-center gap-1.5"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Выйти и забыть токен</span>
+              </button>
+            </div>
           )}
         </div>
 
         {auth?.authenticated && (
-          <div className="mono-elevated p-3 flex items-center justify-between text-xs">
-            <div>
-              <div className="font-medium">{auth.fullName || `id${auth.userId}`}</div>
-              <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                Отпечаток: {auth.tokenFingerprint} · Keyring:{" "}
-                {auth.persistedInKeychain ? "да" : "только в RAM"}
+          <div className="mono-elevated p-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="font-medium">{auth.fullName || `id${auth.userId}`}</div>
+                <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                  Отпечаток: {auth.tokenFingerprint} · Keyring:{" "}
+                  {auth.persistedInKeychain ? "да" : "только в RAM"}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 font-mono-num text-[10px]">
+                <span className="px-2 py-0.5 border border-[var(--border)] rounded">
+                  Профиль: OK
+                </span>
+                <span
+                  className={`px-2 py-0.5 border rounded ${
+                    auth.capabilities.canReadMessages
+                      ? "border-[var(--accent)] text-[var(--text-primary)]"
+                      : "border-[var(--border-strong)] text-[var(--text-muted)]"
+                  }`}
+                >
+                  Диалоги: {auth.capabilities.canReadMessages ? "OK" : "Нет доступа"}
+                </span>
               </div>
             </div>
+            {!auth.capabilities.canReadMessages && auth.capabilities.messagesDiagnostic && (
+              <div className="flex items-start gap-2 pt-1 text-[11px] text-[var(--text-secondary)] border-t border-[var(--border)]">
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{auth.capabilities.messagesDiagnostic}</span>
+              </div>
+            )}
           </div>
         )}
 
+        {/* Step-by-step Token Guide (fixes Issue #2) */}
+        <div className="mono-elevated p-3.5 space-y-2 text-xs text-[var(--text-secondary)]">
+          <div className="font-semibold text-[var(--text-primary)]">
+            Как получить рабочий токен для диалогов (обновление инструкции)
+          </div>
+          <p className="m-0 text-[11px] leading-relaxed">
+            Пресеты <strong>VK Admin</strong> и <strong>Kate Mobile</strong> на сторонних сайтах
+            больше не дают доступ к личным сообщениям (VK ограничил их для сторонних клиентов).
+            Для архивации переписок используйте токен активной веб-сессии <strong>vk.com</strong>{" "}
+            в вашем основном браузере или официальный <strong>Импорт ZIP</strong> без токена.
+          </p>
+          <ol className="list-decimal pl-5 space-y-1 m-0 text-[11px]">
+            <li>Откройте <strong>vk.com</strong> в вашем основном браузере (вы уже авторизованы).</li>
+            <li>Скопируйте ваш <code className="font-mono-num">access_token</code> (или полную URL-строку с <code className="font-mono-num">#access_token=...</code>).</li>
+            <li>Нажмите кнопку «Вставить из буфера и войти» — приложение проверит права и сразу очистит буфер обмена.</li>
+          </ol>
+        </div>
+
         <div className="space-y-2.5">
-          <label className="block text-xs font-medium">
-            Вход по вашему access_token или ссылке редиректа (BYO-токен)
-          </label>
           <div className="flex items-center gap-2">
             <input
               type="password"
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
-              placeholder="Вставьте токен или URL после OAuth"
+              placeholder="Вставьте access_token или URL после авторизации"
               autoComplete="off"
               className="mono-input flex-1 px-3 py-1.5 text-xs font-mono-num"
             />
             <button
               type="button"
-              onClick={handleTokenLogin}
+              onClick={handlePasteFromClipboard}
+              disabled={busy}
+              className="mono-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 shrink-0"
+              title="Вставить токен из буфера, проверить вход и очистить буфер"
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              <span>Из буфера</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTokenLogin()}
               disabled={busy || !tokenInput.trim()}
-              className="mono-btn-primary px-3.5 py-1.5 text-xs flex items-center gap-1.5"
+              className="mono-btn-primary px-3.5 py-1.5 text-xs flex items-center gap-1.5 shrink-0"
             >
               <KeyRound className="w-3.5 h-3.5" />
-              <span>Проверить и войти</span>
+              <span>Войти</span>
             </button>
           </div>
           <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
@@ -179,7 +293,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <p className="text-[11px] text-[var(--text-muted)] m-0">
             Используется собственный App ID из кабинета VK ID. Примечание: доступ к API{" "}
             <code className="font-mono-num">messages</code> ограничен политикой VK для сторонних
-            приложений — для полной истории без ограничений используйте также «Импорт ZIP».
+            приложений — для полной истории без ограничений используйте «Импорт ZIP».
           </p>
           <div className="grid grid-cols-12 gap-2">
             <input
@@ -236,9 +350,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Engine Limits & Theme */}
+      {/* Engine Limits, HEIC & Theme */}
       <div className="mono-card p-5 space-y-4">
-        <div className="text-xs font-semibold uppercase tracking-wider">Производительность и вид</div>
+        <div className="text-xs font-semibold uppercase tracking-wider">
+          Обработка медиа, производительность и вид
+        </div>
         <div className="grid grid-cols-3 gap-4 text-xs">
           <div className="space-y-1">
             <label className="text-[var(--text-secondary)] block">Потоки загрузки (1–8)</label>
@@ -279,6 +395,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <option value="light">Paper Light</option>
             </select>
           </div>
+        </div>
+
+        <div className="border-t border-[var(--border)] pt-3 space-y-2">
+          <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.convertHeicToJpg}
+              onChange={(e) => handleUpdateLimits({ convertHeicToJpg: e.target.checked })}
+            />
+            <span>Конвертировать HEIC-фотографии из документов в JPG после скачивания</span>
+          </label>
+          {settings.convertHeicToJpg && (
+            <label className="flex items-center gap-2 text-xs text-[var(--text-muted)] cursor-pointer pl-5">
+              <input
+                type="checkbox"
+                checked={settings.keepOriginalHeic}
+                onChange={(e) => handleUpdateLimits({ keepOriginalHeic: e.target.checked })}
+              />
+              <span>Сохранять исходный .heic файл рядом с .jpg</span>
+            </label>
+          )}
         </div>
       </div>
     </div>

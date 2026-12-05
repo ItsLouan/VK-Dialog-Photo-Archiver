@@ -59,11 +59,14 @@ pub async fn auth_restore_from_keychain(
         return Ok(state.auth.status().await);
     };
     match state.vk.get_current_user(&token).await {
-        Ok(profile) => state
-            .auth
-            .set_session(token, Some(profile), true)
-            .await
-            .map_err(Into::into),
+        Ok(profile) => {
+            let caps = state.vk.check_messages_access(&token).await;
+            state
+                .auth
+                .set_session(token, Some(profile), true, caps)
+                .await
+                .map_err(Into::into)
+        }
         Err(_) => {
             // Token revoked/expired -> stay unauthenticated without crashing startup
             Ok(state.auth.status().await)
@@ -79,7 +82,11 @@ pub async fn auth_login_token(
 ) -> Result<AuthStatusDto, SerializedError> {
     let token = extract_token(&raw_input)?;
     let profile = state.vk.get_current_user(&token).await?;
-    let status = state.auth.set_session(token, Some(profile), remember).await?;
+    let caps = state.vk.check_messages_access(&token).await;
+    let status = state
+        .auth
+        .set_session(token, Some(profile), remember, caps)
+        .await?;
 
     let mut s = settings_snapshot(&state)?;
     s.remember_token = remember;
@@ -89,6 +96,15 @@ pub async fn auth_login_token(
     }
 
     Ok(status)
+}
+
+#[tauri::command]
+pub async fn auth_check_permissions(
+    state: State<'_, AppState>,
+) -> Result<AuthStatusDto, SerializedError> {
+    let token = state.auth.get_token().await?;
+    let caps = state.vk.check_messages_access(&token).await;
+    Ok(state.auth.update_capabilities(caps).await)
 }
 
 #[tauri::command]
@@ -107,7 +123,11 @@ pub async fn auth_start_pkce(
     .await?;
 
     let profile = state.vk.get_current_user(&token).await.ok();
-    let status = state.auth.set_session(token, profile, remember).await?;
+    let caps = state.vk.check_messages_access(&token).await;
+    let status = state
+        .auth
+        .set_session(token, profile, remember, caps)
+        .await?;
 
     let mut s = settings_snapshot(&state)?;
     s.remember_token = remember;
@@ -255,6 +275,15 @@ pub async fn sync_get_status(
     state: State<'_, AppState>,
 ) -> Result<SyncProgressEvent, SerializedError> {
     Ok(state.sync.status().await)
+}
+
+#[tauri::command]
+pub async fn sync_submit_captcha(
+    state: State<'_, AppState>,
+    sid: String,
+    key: Option<String>,
+) -> Result<(), SerializedError> {
+    state.sync.submit_captcha(sid, key).await.map_err(Into::into)
 }
 
 #[tauri::command]

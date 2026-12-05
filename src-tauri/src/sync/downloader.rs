@@ -14,6 +14,9 @@ const ALLOWED_CDN_SUFFIXES: &[&str] = &[
     "userapi.com",
     "vkuserphoto.ru",
     "vkuservideo.net",
+    "vkuservideo.com",
+    "vkvideo.ru",
+    "okcdn.ru",
     "vkuseraudio.net",
     "vk-cdn.net",
     "vk.me",
@@ -217,6 +220,75 @@ fn build_relative_target(item: &PendingDownloadItem, ext: &str) -> PathBuf {
         .join(filename)
 }
 
+pub fn video_base_stem(item: &PendingDownloadItem) -> String {
+    sanitize_filename_component(
+        &format!(
+            "{}_video_{}_{}_{}",
+            item.attachment_id,
+            item.vk_owner_id.unwrap_or(0),
+            item.vk_media_id.unwrap_or(0),
+            item.date.unwrap_or(0)
+        ),
+        96,
+    )
+}
+
+pub async fn download_preview_image(
+    client: &Client,
+    archive_root: &Path,
+    peer_id: i64,
+    attachment_id: i64,
+    preview_url: &str,
+    cancel: &CancellationToken,
+) -> Result<String, AppError> {
+    if cancel.is_cancelled() {
+        return Err(AppError::Cancelled);
+    }
+    let valid_url = validate_download_url(preview_url)?;
+    fs::create_dir_all(archive_root)?;
+    let canon_root = fs::canonicalize(archive_root)?;
+    let rel_path = PathBuf::from("media")
+        .join(format!("peer_{peer_id}"))
+        .join("video")
+        .join(format!("preview_{attachment_id}.jpg"));
+    let dest_path = canon_root.join(&rel_path);
+    if dest_path.exists() && fs::metadata(&dest_path)?.len() > 0 {
+        return Ok(rel_path.to_string_lossy().replace('\\', "/"));
+    }
+    if let Some(parent) = dest_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut resp = client.get(valid_url).send().await?;
+    if !resp.status().is_success() {
+        return Err(AppError::Network(format!("HTTP {} для превью", resp.status())));
+    }
+    const MAX_PREVIEW_BYTES: usize = 10 * 1024 * 1024;
+    if let Some(cl) = resp.content_length() {
+        if cl == 0 || cl > MAX_PREVIEW_BYTES as u64 {
+            return Err(AppError::Other("Недопустимый размер превью".into()));
+        }
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        if bytes.len().saturating_add(chunk.len()) > MAX_PREVIEW_BYTES {
+            return Err(AppError::Other("Недопустимый размер превью".into()));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.is_empty() {
+        return Err(AppError::Other("Недопустимый размер превью".into()));
+    }
+    let part_path = PathBuf::from(format!("{}.preview.{attachment_id}.part", dest_path.display()));
+    if let Err(err) = fs::write(&part_path, &bytes).and_then(|_| fs::rename(&part_path, &dest_path)) {
+        let _ = fs::remove_file(&part_path);
+        return Err(err.into());
+    }
+    Ok(rel_path.to_string_lossy().replace('\\', "/"))
+}
+
 pub async fn download_attachment_atomic(
     client: &Client,
     archive_root: &Path,
@@ -228,7 +300,38 @@ pub async fn download_attachment_atomic(
         return Err(AppError::Cancelled);
     }
 
-    let valid_url = validate_download_url(&item.url)?;
+    let raw_url = item
+        .url
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::Other("Отсутствует URL вложения".into()))?;
+    let valid_url = validate_download_url(raw_url)?;
+
+    if item.att_type == "video"
+        && (item.ext.as_deref() == Some("m3u8") || valid_url.path().ends_with(".m3u8"))
+    {
+        let stem = video_base_stem(item);
+        let hls_res = crate::sync::hls::download_hls_video_atomic(
+            client,
+            archive_root,
+            item.peer_id,
+            item.attachment_id,
+            &stem,
+            valid_url.as_str(),
+            item.date,
+            max_file_size_bytes,
+            cancel,
+        )
+        .await?;
+        return Ok(DownloadOutcome {
+            relative_path: hls_res.relative_path,
+            sha256: hls_res.sha256,
+            size_bytes: hls_res.size_bytes,
+            ext: hls_res.ext,
+            mime_type: Some(hls_res.mime_type),
+        });
+    }
+
     fs::create_dir_all(archive_root)?;
     let canon_root = fs::canonicalize(archive_root)?;
 

@@ -14,6 +14,10 @@ pub const DEFAULT_MEDIA_TYPES: &[&str] = &[
     "sticker",
 ];
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -23,6 +27,10 @@ pub struct AppSettings {
     pub theme: String,
     pub remember_token: bool,
     pub enabled_media_types: Vec<String>,
+    #[serde(default = "default_true")]
+    pub convert_heic_to_jpg: bool,
+    #[serde(default = "default_true")]
+    pub keep_original_heic: bool,
 }
 
 impl Default for AppSettings {
@@ -34,6 +42,8 @@ impl Default for AppSettings {
             theme: "dark".to_string(),
             remember_token: false,
             enabled_media_types: DEFAULT_MEDIA_TYPES.iter().map(|s| (*s).to_string()).collect(),
+            convert_heic_to_jpg: true,
+            keep_original_heic: true,
         }
     }
 }
@@ -128,6 +138,8 @@ mod tests {
             theme: "neon".into(),
             remember_token: true,
             enabled_media_types: vec!["photo".into(), "audio_message".into()],
+            convert_heic_to_jpg: true,
+            keep_original_heic: false,
         };
         let saved = save_settings_to_path(&cfg_path, &input).unwrap();
         assert_eq!(saved.download_workers, 8);
@@ -138,5 +150,25 @@ mod tests {
         let loaded = load_settings_from_path(&cfg_path).unwrap();
         assert_eq!(loaded.archive_root, archive_dir);
         assert!(loaded.remember_token);
+        assert!(loaded.convert_heic_to_jpg);
+        assert!(!loaded.keep_original_heic);
+    }
+
+    #[test]
+    fn loads_v20_settings_with_heic_defaults() {
+        let dir = tempdir().unwrap();
+        let cfg_path = dir.path().join("settings.json");
+        let v20_json = r#"{
+            "archiveRoot": "C:\\Temp\\vk",
+            "downloadWorkers": 4,
+            "maxFileSizeMb": 500,
+            "theme": "dark",
+            "rememberToken": false,
+            "enabledMediaTypes": ["photo", "doc"]
+        }"#;
+        fs::write(&cfg_path, v20_json).unwrap();
+        let loaded = load_settings_from_path(&cfg_path).unwrap();
+        assert!(loaded.convert_heic_to_jpg);
+        assert!(loaded.keep_original_heic);
     }
 }

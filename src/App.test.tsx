@@ -24,6 +24,12 @@ describe("App Monochrome UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Настройки/i }));
     expect(screen.getByText("Настройки и безопасность")).toBeTruthy();
+    expect(
+      screen.getByText(/Как получить рабочий токен для диалогов/i)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Конвертировать HEIC-фотографии из документов в JPG/i)
+    ).toBeTruthy();
 
     const themeBtn = screen.getByText("Тема интерфейса").closest("button")!;
     expect(document.documentElement.classList.contains("dark")).toBe(true);

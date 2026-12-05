@@ -13,6 +13,13 @@ use url::Url;
 const KEYRING_SERVICE: &str = "io.github.itslouan.vkarchiver";
 const KEYRING_USER: &str = "vk_access_token";
 
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenCapabilitiesDto {
+    pub can_read_messages: bool,
+    pub messages_diagnostic: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct ActiveSession {
     pub token: String,
@@ -21,6 +28,7 @@ pub struct ActiveSession {
     pub screen_name: Option<String>,
     pub photo_url: Option<String>,
     pub persisted_in_keychain: bool,
+    pub capabilities: TokenCapabilitiesDto,
 }
 
 impl fmt::Debug for ActiveSession {
@@ -44,6 +52,7 @@ pub struct AuthStatusDto {
     pub photo_url: Option<String>,
     pub persisted_in_keychain: bool,
     pub token_fingerprint: Option<String>,
+    pub capabilities: TokenCapabilitiesDto,
 }
 
 #[derive(Clone)]
@@ -77,6 +86,7 @@ impl AuthManager {
                 photo_url: s.photo_url.clone(),
                 persisted_in_keychain: s.persisted_in_keychain,
                 token_fingerprint: Some(mask_token(&s.token)),
+                capabilities: s.capabilities.clone(),
             },
             None => AuthStatusDto {
                 authenticated: false,
@@ -86,6 +96,7 @@ impl AuthManager {
                 photo_url: None,
                 persisted_in_keychain: has_keychain_token(),
                 token_fingerprint: None,
+                capabilities: TokenCapabilitiesDto::default(),
             },
         }
     }
@@ -95,6 +106,7 @@ impl AuthManager {
         token: String,
         profile: Option<VkUserProfile>,
         remember: bool,
+        capabilities: TokenCapabilitiesDto,
     ) -> Result<AuthStatusDto, AppError> {
         let mut persisted = false;
         if remember {
@@ -112,9 +124,17 @@ impl AuthManager {
             screen_name: profile.as_ref().and_then(|p| p.screen_name.clone()),
             photo_url: profile.as_ref().and_then(|p| p.photo_100.clone()),
             persisted_in_keychain: persisted,
+            capabilities,
         };
         *self.session.write().await = Some(session);
         Ok(self.status().await)
+    }
+
+    pub async fn update_capabilities(&self, capabilities: TokenCapabilitiesDto) -> AuthStatusDto {
+        if let Some(s) = self.session.write().await.as_mut() {
+            s.capabilities = capabilities;
+        }
+        self.status().await
     }
 
     pub async fn load_from_keychain(&self) -> Result<Option<String>, AppError> {

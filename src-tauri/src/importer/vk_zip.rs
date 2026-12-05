@@ -298,6 +298,7 @@ fn parse_messages_html(peer_id: i64, html: &str) -> (Vec<MessageInput>, Vec<User
                     att_type,
                     vk_owner_id: None,
                     vk_media_id: None,
+                    vk_access_key: None,
                     date: Some(date_ts),
                     title: if title.is_empty() { None } else { Some(title) },
                     ext: None,

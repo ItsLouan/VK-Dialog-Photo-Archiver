@@ -37,6 +37,8 @@ pub struct AttachmentInput {
     pub att_type: String,
     pub vk_owner_id: Option<i64>,
     pub vk_media_id: Option<i64>,
+    #[serde(default)]
+    pub vk_access_key: Option<String>,
     pub date: Option<i64>,
     pub title: Option<String>,
     pub ext: Option<String>,
@@ -82,6 +84,7 @@ pub struct AttachmentDto {
     pub ext: Option<String>,
     pub mime_type: Option<String>,
     pub local_path: Option<String>,
+    pub preview_local_path: Option<String>,
     pub sha256: Option<String>,
     pub size_bytes: Option<i64>,
     pub width: Option<i64>,
@@ -122,10 +125,12 @@ pub struct PendingDownloadItem {
     pub att_type: String,
     pub vk_owner_id: Option<i64>,
     pub vk_media_id: Option<i64>,
+    pub vk_access_key: Option<String>,
     pub date: Option<i64>,
     pub title: Option<String>,
     pub ext: Option<String>,
-    pub url: String,
+    pub url: Option<String>,
+    pub metadata_json: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -345,11 +350,12 @@ impl Database {
                     let att_key = compute_att_key(att, idx);
                     tx.execute(
                         "INSERT INTO attachments (
-                            message_id, peer_id, att_key, att_type, vk_owner_id, vk_media_id, date,
+                            message_id, peer_id, att_key, att_type, vk_owner_id, vk_media_id, vk_access_key, date,
                             title, ext, mime_type, url, width, height, duration_sec,
                             waveform_json, transcript, transcript_state, metadata_json, download_status
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
                          ON CONFLICT(message_id, att_key) DO UPDATE SET
+                            vk_access_key = COALESCE(excluded.vk_access_key, attachments.vk_access_key),
                             url = COALESCE(excluded.url, attachments.url),
                             transcript = COALESCE(excluded.transcript, attachments.transcript),
                             transcript_state = COALESCE(excluded.transcript_state, attachments.transcript_state),
@@ -362,6 +368,7 @@ impl Database {
                             att.att_type,
                             att.vk_owner_id,
                             att.vk_media_id,
+                            att.vk_access_key,
                             att.date.or(Some(msg.date)),
                             att.title,
                             att.ext,
@@ -388,18 +395,18 @@ impl Database {
                         }
                     }
 
-                    if let Some(url) = att.url.as_ref() {
-                        let row: Option<(i64, String)> = tx
+                    if att.url.is_some() || (att.att_type == "video" && att.download_status == "pending") {
+                        let row: Option<(i64, String, Option<String>)> = tx
                             .query_row(
-                                "SELECT id, download_status FROM attachments
+                                "SELECT id, download_status, url FROM attachments
                                  WHERE message_id = ?1 AND att_key = ?2
                                  LIMIT 1",
                                 params![message_id, att_key],
-                                |r| Ok((r.get(0)?, r.get(1)?)),
+                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                             )
                             .optional()?;
 
-                        if let Some((att_id, status)) = row {
+                        if let Some((att_id, status, db_url)) = row {
                             if status == "pending" || status == "failed" {
                                 pending_items.push(PendingDownloadItem {
                                     attachment_id: att_id,
@@ -408,10 +415,12 @@ impl Database {
                                     att_type: att.att_type.clone(),
                                     vk_owner_id: att.vk_owner_id,
                                     vk_media_id: att.vk_media_id,
+                                    vk_access_key: att.vk_access_key.clone(),
                                     date: att.date.or(Some(msg.date)),
                                     title: att.title.clone(),
                                     ext: att.ext.clone(),
-                                    url: url.clone(),
+                                    url: db_url.or_else(|| att.url.clone()),
+                                    metadata_json: att.metadata_json.clone(),
                                 });
                             }
                         }
@@ -469,6 +478,76 @@ impl Database {
         })
     }
 
+    pub fn update_attachment_resolved_media(
+        &self,
+        attachment_id: i64,
+        url: Option<&str>,
+        ext: Option<&str>,
+        mime_type: Option<&str>,
+        download_status: &str,
+        metadata_json: Option<&str>,
+    ) -> Result<(), AppError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE attachments
+                 SET url = COALESCE(?2, url),
+                     ext = COALESCE(?3, ext),
+                     mime_type = COALESCE(?4, mime_type),
+                     download_status = ?5,
+                     metadata_json = COALESCE(?6, metadata_json),
+                     error_message = NULL
+                 WHERE id = ?1",
+                params![attachment_id, url, ext, mime_type, download_status, metadata_json],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn mark_attachment_preview(
+        &self,
+        attachment_id: i64,
+        preview_local_path: &str,
+    ) -> Result<(), AppError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE attachments SET preview_local_path = ?2 WHERE id = ?1",
+                params![attachment_id, preview_local_path],
+            )?;
+            Ok(())
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_attachment_converted_heic(
+        &self,
+        attachment_id: i64,
+        local_path: &str,
+        sha256: &str,
+        size_bytes: i64,
+        width: i64,
+        height: i64,
+        metadata_json: &str,
+    ) -> Result<(), AppError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE attachments
+                 SET local_path = ?2,
+                     sha256 = ?3,
+                     size_bytes = ?4,
+                     ext = 'jpg',
+                     mime_type = 'image/jpeg',
+                     width = ?5,
+                     height = ?6,
+                     metadata_json = ?7,
+                     download_status = 'downloaded',
+                     error_message = NULL
+                 WHERE id = ?1",
+                params![attachment_id, local_path, sha256, size_bytes, width, height, metadata_json],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn get_pending_attachments(
         &self,
         peer_id: i64,
@@ -480,11 +559,11 @@ impl Database {
         self.with_conn(|conn| {
             let placeholders = vec!["?"; enabled_types.len()].join(",");
             let sql = format!(
-                "SELECT id, message_id, peer_id, att_type, vk_owner_id, vk_media_id, date, title, ext, url
+                "SELECT id, message_id, peer_id, att_type, vk_owner_id, vk_media_id, vk_access_key, date, title, ext, url, metadata_json
                  FROM attachments
                  WHERE peer_id = ?1
                    AND download_status IN ('pending', 'failed')
-                   AND url IS NOT NULL
+                   AND (url IS NOT NULL OR att_type = 'video')
                    AND att_type IN ({placeholders})
                  ORDER BY id ASC"
             );
@@ -502,10 +581,12 @@ impl Database {
                     att_type: r.get(3)?,
                     vk_owner_id: r.get(4)?,
                     vk_media_id: r.get(5)?,
-                    date: r.get(6)?,
-                    title: r.get(7)?,
-                    ext: r.get(8)?,
-                    url: r.get(9)?,
+                    vk_access_key: r.get(6)?,
+                    date: r.get(7)?,
+                    title: r.get(8)?,
+                    ext: r.get(9)?,
+                    url: r.get(10)?,
+                    metadata_json: r.get(11)?,
                 })
             })?;
             let mut out = Vec::new();
@@ -1102,7 +1183,7 @@ fn attach_attachments(conn: &Connection, msgs: &mut [MessageDto]) -> Result<(), 
     let placeholders = vec!["?"; msgs.len()].join(",");
     let sql = format!(
         "SELECT id, message_id, peer_id, att_type, vk_owner_id, vk_media_id, date, title, ext,
-                mime_type, local_path, sha256, size_bytes, width, height, duration_sec,
+                mime_type, local_path, preview_local_path, sha256, size_bytes, width, height, duration_sec,
                 waveform_json, transcript, transcript_state, metadata_json, download_status, error_message
          FROM attachments
          WHERE message_id IN ({placeholders})
@@ -1123,17 +1204,18 @@ fn attach_attachments(conn: &Connection, msgs: &mut [MessageDto]) -> Result<(), 
             ext: r.get(8)?,
             mime_type: r.get(9)?,
             local_path: r.get(10)?,
-            sha256: r.get(11)?,
-            size_bytes: r.get(12)?,
-            width: r.get(13)?,
-            height: r.get(14)?,
-            duration_sec: r.get(15)?,
-            waveform_json: r.get(16)?,
-            transcript: r.get(17)?,
-            transcript_state: r.get(18)?,
-            metadata_json: r.get(19)?,
-            download_status: r.get(20)?,
-            error_message: r.get(21)?,
+            preview_local_path: r.get(11)?,
+            sha256: r.get(12)?,
+            size_bytes: r.get(13)?,
+            width: r.get(14)?,
+            height: r.get(15)?,
+            duration_sec: r.get(16)?,
+            waveform_json: r.get(17)?,
+            transcript: r.get(18)?,
+            transcript_state: r.get(19)?,
+            metadata_json: r.get(20)?,
+            download_status: r.get(21)?,
+            error_message: r.get(22)?,
         })
     })?;
 
@@ -1194,6 +1276,7 @@ mod tests {
                     att_type: "link".into(),
                     vk_owner_id: None,
                     vk_media_id: None,
+                    vk_access_key: None,
                     date: Some(1_700_000_100),
                     title: Some("Ссылка".into()),
                     ext: None,
@@ -1224,6 +1307,7 @@ mod tests {
                     att_type: "audio_message".into(),
                     vk_owner_id: Some(100),
                     vk_media_id: Some(55),
+                    vk_access_key: None,
                     date: Some(1_700_000_200),
                     title: Some("voice_55.ogg".into()),
                     ext: Some("ogg".into()),
@@ -1304,6 +1388,7 @@ mod tests {
                 att_type: "audio_message".into(),
                 vk_owner_id: Some(200),
                 vk_media_id: Some(1),
+                vk_access_key: None,
                 date: Some(1_700_000_500),
                 title: None,
                 ext: Some("ogg".into()),

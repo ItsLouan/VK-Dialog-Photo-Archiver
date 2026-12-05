@@ -10,6 +10,7 @@ import {
   Sun,
 } from "lucide-react";
 import type { AppView, AuthStatusDto } from "../types/archive";
+import pkg from "../../package.json";
 
 interface LayoutProps {
   activeView: AppView;
@@ -48,7 +49,7 @@ export const Layout: React.FC<LayoutProps> = ({
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold tracking-tight">VK Local Archiver</span>
               <span className="font-mono-num text-[10px] px-1.5 py-0.5 border border-[var(--border)] rounded text-[var(--text-secondary)]">
-                v2.0
+                v{pkg.version}
               </span>
             </div>
             <p className="text-[11px] text-[var(--text-muted)] mt-1 m-0">

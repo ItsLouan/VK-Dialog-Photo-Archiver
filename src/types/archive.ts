@@ -6,6 +6,11 @@ export interface SerializedError {
   captcha_img?: string | null;
 }
 
+export interface TokenCapabilitiesDto {
+  canReadMessages: boolean;
+  messagesDiagnostic: string | null;
+}
+
 export interface AuthStatusDto {
   authenticated: boolean;
   userId: number | null;
@@ -14,6 +19,7 @@ export interface AuthStatusDto {
   photoUrl: string | null;
   persistedInKeychain: boolean;
   tokenFingerprint: string | null;
+  capabilities: TokenCapabilitiesDto;
 }
 
 export interface AppSettings {
@@ -23,6 +29,8 @@ export interface AppSettings {
   theme: "dark" | "light";
   rememberToken: boolean;
   enabledMediaTypes: string[];
+  convertHeicToJpg: boolean;
+  keepOriginalHeic: boolean;
 }
 
 export interface VkConversationSummary {
@@ -62,6 +70,7 @@ export interface AttachmentDto {
   ext: string | null;
   mimeType: string | null;
   localPath: string | null;
+  previewLocalPath: string | null;
   sha256: string | null;
   sizeBytes: number | null;
   width: number | null;
@@ -192,6 +201,11 @@ export interface SyncLogEvent {
   level: string;
   message: string;
   timestamp: number;
+}
+
+export interface CaptchaPromptEvent {
+  sid: string;
+  img: string;
 }
 
 export interface ImportSummary {

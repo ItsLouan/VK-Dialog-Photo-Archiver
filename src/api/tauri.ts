@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSettings,
   AuthStatusDto,
+  CaptchaPromptEvent,
   ConversationsPage,
   DialogAnalyticsDto,
   ExportResult,
@@ -24,6 +25,7 @@ export const api = {
   authRestoreFromKeychain: () => invoke<AuthStatusDto>("auth_restore_from_keychain"),
   authLoginToken: (rawInput: string, remember: boolean) =>
     invoke<AuthStatusDto>("auth_login_token", { rawInput, remember }),
+  authCheckPermissions: () => invoke<AuthStatusDto>("auth_check_permissions"),
   authStartPkce: (clientId: string, scope: string, remember: boolean) =>
     invoke<AuthStatusDto>("auth_start_pkce", { clientId, scope, remember }),
   authLogout: () => invoke<AuthStatusDto>("auth_logout"),
@@ -48,6 +50,8 @@ export const api = {
   syncResume: () => invoke<void>("sync_resume"),
   syncStop: () => invoke<void>("sync_stop"),
   syncGetStatus: () => invoke<SyncProgressEvent>("sync_get_status"),
+  syncSubmitCaptcha: (sid: string, key: string | null) =>
+    invoke<void>("sync_submit_captcha", { sid, key }),
 
   archiveListPeers: () => invoke<PeerRecord[]>("archive_list_peers"),
   archiveGetMessages: (
@@ -110,6 +114,10 @@ export const api = {
   onSyncLog: (cb: (ev: SyncLogEvent) => void): Promise<UnlistenFn> =>
     hasTauriRuntime()
       ? listen<SyncLogEvent>("sync:log", (e) => cb(e.payload))
+      : Promise.resolve(() => {}),
+  onSyncCaptcha: (cb: (ev: CaptchaPromptEvent) => void): Promise<UnlistenFn> =>
+    hasTauriRuntime()
+      ? listen<CaptchaPromptEvent>("sync:captcha", (e) => cb(e.payload))
       : Promise.resolve(() => {}),
   onImportProgress: (cb: (ev: ImportProgressEvent) => void): Promise<UnlistenFn> =>
     hasTauriRuntime()

@@ -3,16 +3,27 @@ use crate::db::queries::{PendingDownloadItem, SyncCheckpoint};
 use crate::db::Database;
 use crate::error::{redact_sensitive, AppError};
 use crate::settings::AppSettings;
-use crate::sync::downloader::{build_download_client, download_attachment_atomic};
-use crate::vk::client::{extract_users_from_extended, VkApiClient};
+use crate::sync::downloader::{
+    build_download_client, download_attachment_atomic, download_preview_image, validate_download_url,
+};
+use crate::sync::heic_conv::{convert_heic_to_jpg_atomic, is_heic_file};
+use crate::vk::client::{
+    extract_users_from_extended, extract_video_download_target, extract_video_preview_url,
+    VideoResolvedTarget, VkApiClient,
+};
 use crate::vk::parser::parse_message_value;
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,6 +70,13 @@ pub struct SyncLogEvent {
     pub timestamp: i64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptchaPromptEvent {
+    pub sid: String,
+    pub img: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartSyncRequest {
@@ -67,10 +85,13 @@ pub struct StartSyncRequest {
     pub full_rescan: bool,
 }
 
+type PendingCaptchaSlot = Arc<Mutex<Option<(String, oneshot::Sender<Option<String>>)>>>;
+
 #[derive(Clone)]
 pub struct SyncEngine {
     inner: Arc<Mutex<Option<RunningJob>>>,
     last_snapshot: Arc<Mutex<SyncProgressEvent>>,
+    pending_captcha: PendingCaptchaSlot,
 }
 
 struct RunningJob {
@@ -89,11 +110,24 @@ impl SyncEngine {
         Self {
             inner: Arc::new(Mutex::new(None)),
             last_snapshot: Arc::new(Mutex::new(SyncProgressEvent::idle())),
+            pending_captcha: Arc::new(Mutex::new(None)),
         }
     }
 
     pub async fn status(&self) -> SyncProgressEvent {
         self.last_snapshot.lock().await.clone()
+    }
+
+    pub async fn submit_captcha(&self, sid: String, key: Option<String>) -> Result<(), AppError> {
+        let mut guard = self.pending_captcha.lock().await;
+        if let Some((expected_sid, tx)) = guard.take() {
+            if expected_sid == sid {
+                let _ = tx.send(key.filter(|k| !k.trim().is_empty()));
+                return Ok(());
+            }
+            *guard = Some((expected_sid, tx));
+        }
+        Err(AppError::Other("Нет ожидающей капчи с таким sid".into()))
     }
 
     pub async fn pause(&self) -> Result<(), AppError> {
@@ -121,6 +155,9 @@ impl SyncEngine {
     }
 
     pub async fn stop(&self) {
+        if let Some((_, tx)) = self.pending_captcha.lock().await.take() {
+            let _ = tx.send(None);
+        }
         let guard = self.inner.lock().await;
         if let Some(job) = guard.as_ref() {
             let _ = job.pause_tx.send(false);
@@ -226,6 +263,8 @@ impl SyncEngine {
         let download_client = build_download_client()?;
         let max_bytes = settings.max_file_size_mb * 1024 * 1024;
         let archive_root = settings.archive_root.clone();
+        let convert_heic = settings.convert_heic_to_jpg;
+        let keep_original_heic = settings.keep_original_heic;
         std::fs::create_dir_all(&archive_root)?;
 
         let messages_synced = Arc::new(AtomicI64::new(0));
@@ -241,6 +280,7 @@ impl SyncEngine {
         let shared_rx = Arc::new(Mutex::new(rx));
 
         let worker_count = settings.download_workers.clamp(1, 8);
+        let heic_sem = Arc::new(tokio::sync::Semaphore::new(2));
         let mut worker_handles = Vec::with_capacity(worker_count);
 
         for _ in 0..worker_count {
@@ -254,6 +294,7 @@ impl SyncEngine {
             let dl_cnt = files_downloaded.clone();
             let fail_cnt = files_failed.clone();
             let bytes_cnt = bytes_downloaded.clone();
+            let heic_sem_c = heic_sem.clone();
 
             worker_handles.push(tokio::spawn(async move {
                 loop {
@@ -274,18 +315,106 @@ impl SyncEngine {
                         break;
                     };
 
+                    if item.att_type == "video" {
+                        if let Some(preview_url) = extract_preview_from_meta(item.metadata_json.as_deref()) {
+                            if let Ok(prev_rel) = download_preview_image(
+                                &client_c,
+                                &root_c,
+                                item.peer_id,
+                                item.attachment_id,
+                                &preview_url,
+                                &cancel_c,
+                            )
+                            .await
+                            {
+                                let _ = db_c.mark_attachment_preview(item.attachment_id, &prev_rel);
+                            }
+                        }
+                    }
+
                     match download_attachment_atomic(&client_c, &root_c, &item, max_bytes, &cancel_c).await {
                         Ok(outcome) => {
-                            let _ = db_c.mark_attachment_downloaded(
-                                item.attachment_id,
-                                &outcome.relative_path,
-                                &outcome.sha256,
-                                outcome.size_bytes,
-                                Some(&outcome.ext),
-                                outcome.mime_type.as_deref(),
-                            );
-                            dl_cnt.fetch_add(1, Ordering::Relaxed);
-                            bytes_cnt.fetch_add(outcome.size_bytes.max(0) as u64, Ordering::Relaxed);
+                            let mut handled_as_heic = false;
+                            if convert_heic && item.att_type == "doc" {
+                                let full_path = root_c.join(&outcome.relative_path);
+                                let hdr = read_header_16(&full_path);
+                                if is_heic_file(Some(&outcome.ext), item.title.as_deref(), &hdr) {
+                                    let date_opt = item.date;
+                                    let conv_res = match heic_sem_c.acquire().await {
+                                        Ok(_permit) => {
+                                            tokio::task::spawn_blocking(move || {
+                                                convert_heic_to_jpg_atomic(&full_path, date_opt, keep_original_heic)
+                                            })
+                                            .await
+                                        }
+                                        Err(_) => continue,
+                                    };
+
+                                    match conv_res {
+                                        Ok(Ok(conv)) => {
+                                            let rel_jpg = Path::new(&outcome.relative_path)
+                                                .with_extension("jpg")
+                                                .to_string_lossy()
+                                                .replace('\\', "/");
+
+                                            let meta_val = build_heic_meta(
+                                                item.metadata_json.as_deref(),
+                                                if keep_original_heic {
+                                                    Some(&outcome.relative_path)
+                                                } else {
+                                                    None
+                                                },
+                                            );
+
+                                            let _ = db_c.update_attachment_converted_heic(
+                                                item.attachment_id,
+                                                &rel_jpg,
+                                                &conv.sha256,
+                                                conv.size_bytes,
+                                                conv.width,
+                                                conv.height,
+                                                &meta_val,
+                                            );
+                                            dl_cnt.fetch_add(1, Ordering::Relaxed);
+                                            bytes_cnt.fetch_add(
+                                                conv.size_bytes.max(0) as u64,
+                                                Ordering::Relaxed,
+                                            );
+                                            handled_as_heic = true;
+                                        }
+                                        Ok(Err(e)) => {
+                                            emit_log(
+                                                &app_c,
+                                                "warn",
+                                                &format!(
+                                                    "Не удалось конвертировать HEIC #{}: {e} (сохранён оригинал)",
+                                                    item.attachment_id
+                                                ),
+                                            );
+                                        }
+                                        Err(e) => {
+                                            emit_log(
+                                                &app_c,
+                                                "warn",
+                                                &format!("Ошибка задачи HEIC #{}: {e}", item.attachment_id),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !handled_as_heic {
+                                let _ = db_c.mark_attachment_downloaded(
+                                    item.attachment_id,
+                                    &outcome.relative_path,
+                                    &outcome.sha256,
+                                    outcome.size_bytes,
+                                    Some(&outcome.ext),
+                                    outcome.mime_type.as_deref(),
+                                );
+                                dl_cnt.fetch_add(1, Ordering::Relaxed);
+                                bytes_cnt.fetch_add(outcome.size_bytes.max(0) as u64, Ordering::Relaxed);
+                            }
                         }
                         Err(AppError::Cancelled) => {
                             break;
@@ -372,6 +501,8 @@ impl SyncEngine {
                 app,
                 vk,
                 db,
+                &download_client,
+                &archive_root,
                 token,
                 current_uid,
                 &req,
@@ -382,10 +513,10 @@ impl SyncEngine {
                 &messages_synced,
                 &files_queued,
                 &files_skipped,
+                &files_failed,
             )
             .await;
 
-        // Always tear down queue, workers, and ticker cleanly on EVERY exit path
         drop(tx);
         for h in worker_handles {
             let _ = h.await;
@@ -412,12 +543,118 @@ impl SyncEngine {
         Ok(())
     }
 
+    async fn prompt_captcha(
+        &self,
+        app: &AppHandle,
+        sid: String,
+        img: String,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>, AppError> {
+        let valid_img = validate_download_url(&img)?.to_string();
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut guard = self.pending_captcha.lock().await;
+            *guard = Some((sid.clone(), tx));
+        }
+        let _ = app.emit("sync:captcha", CaptchaPromptEvent { sid: sid.clone(), img: valid_img });
+        emit_log(app, "warn", "VK запросил ввод капчи. Ожидаю ответ пользователя...");
+
+        let res = tokio::select! {
+            _ = cancel.cancelled() => None,
+            ans = rx => ans.unwrap_or(None),
+        };
+        let _ = self.pending_captcha.lock().await.take();
+        Ok(res)
+    }
+
+    async fn resolve_peer_with_captcha(
+        &self,
+        app: &AppHandle,
+        vk: &VkApiClient,
+        token: &str,
+        peer_id: i64,
+        cancel: &CancellationToken,
+    ) -> Result<crate::db::queries::PeerRecord, AppError> {
+        let mut captcha_ans: Option<(String, String)> = None;
+        for _ in 0..3 {
+            let cap_ref = captcha_ans
+                .as_ref()
+                .map(|(s, k)| (s.as_str(), k.as_str()));
+            match vk.resolve_peer_with_captcha(token, peer_id, cap_ref).await {
+                Ok(v) => return Ok(v),
+                Err(AppError::VkApi {
+                    code: 14,
+                    captcha_sid: Some(sid),
+                    captcha_img: Some(img),
+                    ..
+                }) => {
+                    if let Some(key) = self.prompt_captcha(app, sid.clone(), img, cancel).await? {
+                        captcha_ans = Some((sid, key));
+                    } else {
+                        return Err(AppError::Cancelled);
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(AppError::Other("Превышено число попыток ввода капчи".into()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn get_history_with_captcha(
+        &self,
+        app: &AppHandle,
+        vk: &VkApiClient,
+        token: &str,
+        peer_id: i64,
+        offset: i64,
+        count: i64,
+        start_message_id: Option<i64>,
+        cancel: &CancellationToken,
+    ) -> Result<Value, AppError> {
+        let mut captcha_ans: Option<(String, String)> = None;
+        for _ in 0..3 {
+            let cap_ref = captcha_ans
+                .as_ref()
+                .map(|(s, k)| (s.as_str(), k.as_str()));
+            match vk
+                .get_history_page_with_captcha(
+                    token,
+                    peer_id,
+                    offset,
+                    count,
+                    start_message_id,
+                    cap_ref,
+                )
+                .await
+            {
+                Ok(v) => return Ok(v),
+                Err(AppError::VkApi {
+                    code: 14,
+                    captcha_sid: Some(sid),
+                    captcha_img: Some(img),
+                    ..
+                }) => {
+                    if let Some(key) = self.prompt_captcha(app, sid.clone(), img, cancel).await? {
+                        captcha_ans = Some((sid, key));
+                    } else {
+                        return Err(AppError::Cancelled);
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(AppError::Other("Превышено число попыток ввода капчи".into()))
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn produce_pages(
         &self,
         app: &AppHandle,
         vk: &VkApiClient,
         db: &Database,
+        download_client: &Client,
+        archive_root: &Path,
         token: &str,
         current_uid: Option<i64>,
         req: &StartSyncRequest,
@@ -428,6 +665,7 @@ impl SyncEngine {
         messages_synced: &AtomicI64,
         files_queued: &AtomicI64,
         files_skipped: &AtomicI64,
+        files_failed: &AtomicI64,
     ) -> Result<(), AppError> {
         let enabled_set: HashSet<String> = req.enabled_media_types.iter().cloned().collect();
         let mut queued_ids: HashSet<i64> = HashSet::new();
@@ -441,8 +679,12 @@ impl SyncEngine {
                 break;
             }
 
-            let peer_rec = match vk.resolve_peer(token, peer_id).await {
+            let peer_rec = match self
+                .resolve_peer_with_captcha(app, vk, token, peer_id, cancel)
+                .await
+            {
                 Ok(p) => p,
+                Err(AppError::Cancelled) => return Err(AppError::Cancelled),
                 Err(e) => {
                     emit_log(app, "error", &format!("peer_id={peer_id}: {e}"));
                     continue;
@@ -467,19 +709,24 @@ impl SyncEngine {
                 &format!("Синхронизация диалога «{peer_title}» (peer_id={peer_id})..."),
             );
 
-            // Re-queue previously pending/failed attachments once (tracked by queued_ids)
             let pending_prev = db.get_pending_attachments(peer_id, &req.enabled_media_types)?;
-            for item in pending_prev {
-                if cancel.is_cancelled() {
-                    break;
-                }
-                if queued_ids.insert(item.attachment_id) {
-                    files_queued.fetch_add(1, Ordering::Relaxed);
-                    if tx.send(item).await.is_err() {
-                        break;
-                    }
-                }
-            }
+            self.resolve_and_enqueue_items(
+                app,
+                vk,
+                db,
+                download_client,
+                archive_root,
+                token,
+                pending_prev,
+                &enabled_set,
+                &mut queued_ids,
+                tx,
+                files_queued,
+                files_skipped,
+                files_failed,
+                cancel,
+            )
+            .await?;
 
             let checkpoint = db.get_checkpoint(peer_id)?;
             let known_newest = if req.full_rescan {
@@ -495,7 +742,6 @@ impl SyncEngine {
                 checkpoint.as_ref().is_some_and(|c| c.fully_backfilled)
             };
 
-            // Phase A: Incremental sync of newest messages from offset=0 down to known_newest
             let mut offset = 0i64;
             let mut hit_known = false;
             loop {
@@ -505,7 +751,9 @@ impl SyncEngine {
                     break;
                 }
 
-                let page = vk.get_history_page(token, peer_id, offset, 200, None).await?;
+                let page = self
+                    .get_history_with_captcha(app, vk, token, peer_id, offset, 200, None, cancel)
+                    .await?;
                 let users = extract_users_from_extended(&page);
                 db.upsert_users(&users)?;
 
@@ -538,15 +786,24 @@ impl SyncEngine {
                 }
 
                 if !parsed_batch.is_empty() {
-                    enqueue_batch(
+                    let count = parsed_batch.len() as i64;
+                    let newly_pending = db.upsert_messages_batch(&parsed_batch)?;
+                    messages_synced.fetch_add(count, Ordering::Relaxed);
+                    self.resolve_and_enqueue_items(
+                        app,
+                        vk,
                         db,
-                        &parsed_batch,
+                        download_client,
+                        archive_root,
+                        token,
+                        newly_pending,
                         &enabled_set,
                         &mut queued_ids,
                         tx,
-                        messages_synced,
                         files_queued,
                         files_skipped,
+                        files_failed,
+                        cancel,
                     )
                     .await?;
                 }
@@ -569,7 +826,6 @@ impl SyncEngine {
                 offset += items.len() as i64;
             }
 
-            // Phase B: Continue incomplete backfill downward from oldest_vk_id
             while !fully_backfilled && !cancel.is_cancelled() {
                 let Some(cursor_id) = min_seen_id else {
                     break;
@@ -580,9 +836,17 @@ impl SyncEngine {
                     break;
                 }
 
-                // offset=1 skips cursor_id itself and fetches the next 200 older messages
-                let page = vk
-                    .get_history_page(token, peer_id, 1, 200, Some(cursor_id))
+                let page = self
+                    .get_history_with_captcha(
+                        app,
+                        vk,
+                        token,
+                        peer_id,
+                        1,
+                        200,
+                        Some(cursor_id),
+                        cancel,
+                    )
                     .await?;
                 let users = extract_users_from_extended(&page);
                 db.upsert_users(&users)?;
@@ -605,15 +869,24 @@ impl SyncEngine {
                 }
 
                 if !parsed_batch.is_empty() {
-                    enqueue_batch(
+                    let count = parsed_batch.len() as i64;
+                    let newly_pending = db.upsert_messages_batch(&parsed_batch)?;
+                    messages_synced.fetch_add(count, Ordering::Relaxed);
+                    self.resolve_and_enqueue_items(
+                        app,
+                        vk,
                         db,
-                        &parsed_batch,
+                        download_client,
+                        archive_root,
+                        token,
+                        newly_pending,
                         &enabled_set,
                         &mut queued_ids,
                         tx,
-                        messages_synced,
                         files_queued,
                         files_skipped,
+                        files_failed,
+                        cancel,
                     )
                     .await?;
                 }
@@ -638,36 +911,243 @@ impl SyncEngine {
         }
         Ok(())
     }
-}
 
-#[allow(clippy::too_many_arguments)]
-async fn enqueue_batch(
-    db: &Database,
-    batch: &[crate::db::queries::MessageInput],
-    enabled_set: &HashSet<String>,
-    queued_ids: &mut HashSet<i64>,
-    tx: &mpsc::Sender<PendingDownloadItem>,
-    messages_synced: &AtomicI64,
-    files_queued: &AtomicI64,
-    files_skipped: &AtomicI64,
-) -> Result<(), AppError> {
-    let count = batch.len() as i64;
-    let newly_pending = db.upsert_messages_batch(batch)?;
-    messages_synced.fetch_add(count, Ordering::Relaxed);
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_and_enqueue_items(
+        &self,
+        app: &AppHandle,
+        vk: &VkApiClient,
+        db: &Database,
+        download_client: &Client,
+        archive_root: &Path,
+        token: &str,
+        items: Vec<PendingDownloadItem>,
+        enabled_set: &HashSet<String>,
+        queued_ids: &mut HashSet<i64>,
+        tx: &mpsc::Sender<PendingDownloadItem>,
+        files_queued: &AtomicI64,
+        files_skipped: &AtomicI64,
+        files_failed: &AtomicI64,
+        cancel: &CancellationToken,
+    ) -> Result<(), AppError> {
+        let mut ready_items = Vec::new();
+        let mut unresolved_videos = Vec::new();
 
-    for p in newly_pending {
-        if enabled_set.contains(&p.att_type) {
-            if queued_ids.insert(p.attachment_id) {
+        for item in items {
+            if !enabled_set.contains(&item.att_type) {
+                files_skipped.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
+            if item.att_type == "video"
+                && item.vk_owner_id.is_some()
+                && item.vk_media_id.is_some()
+            {
+                unresolved_videos.push(item);
+            } else {
+                ready_items.push(item);
+            }
+        }
+
+        // Batch-resolve video URLs via video.get (up to 100 per call)
+        for chunk in unresolved_videos.chunks(100) {
+            if cancel.is_cancelled() {
+                break;
+            }
+            let mut specs = Vec::new();
+            for v in chunk {
+                if let (Some(oid), Some(vid)) = (v.vk_owner_id, v.vk_media_id) {
+                    if let Some(ak) = v.vk_access_key.as_deref().filter(|s| !s.is_empty()) {
+                        specs.push(format!("{oid}_{vid}_{ak}"));
+                    } else {
+                        specs.push(format!("{oid}_{vid}"));
+                    }
+                }
+            }
+            let batch_outcome: Result<HashMap<(i64, i64), Value>, String> = if !specs.is_empty() {
+                let mut captcha_ans: Option<(String, String)> = None;
+                let mut list_res: Option<Result<Vec<Value>, AppError>> = None;
+                for _ in 0..3 {
+                    let cap_ref = captcha_ans
+                        .as_ref()
+                        .map(|(s, k)| (s.as_str(), k.as_str()));
+                    match vk.get_videos_batch(token, &specs, cap_ref).await {
+                        Ok(arr) => {
+                            list_res = Some(Ok(arr));
+                            break;
+                        }
+                        Err(AppError::VkApi {
+                            code: 14,
+                            captcha_sid: Some(sid),
+                            captcha_img: Some(img),
+                            ..
+                        }) => {
+                            if let Some(key) =
+                                self.prompt_captcha(app, sid.clone(), img, cancel).await?
+                            {
+                                captcha_ans = Some((sid, key));
+                            } else {
+                                return Err(AppError::Cancelled);
+                            }
+                        }
+                        Err(e) => {
+                            list_res = Some(Err(e));
+                            break;
+                        }
+                    }
+                }
+
+                match list_res.unwrap_or_else(|| {
+                    Err(AppError::Other("Превышено число попыток ввода капчи".into()))
+                }) {
+                    Ok(arr) => {
+                        let mut map: HashMap<(i64, i64), Value> = HashMap::new();
+                        for v in arr {
+                            if let (Some(o), Some(id)) = (
+                                v.get("owner_id").and_then(|x| x.as_i64()),
+                                v.get("id").and_then(|x| x.as_i64()),
+                            ) {
+                                map.insert((o, id), v);
+                            }
+                        }
+                        Ok(map)
+                    }
+                    Err(AppError::Cancelled) => return Err(AppError::Cancelled),
+                    Err(e) => {
+                        let msg = redact_sensitive(&e.to_string());
+                        emit_log(app, "warn", &format!("video.get ошибка: {msg}"));
+                        Err(msg)
+                    }
+                }
+            } else {
+                Ok(HashMap::new())
+            };
+
+            let resolved_map = match batch_outcome {
+                Ok(m) => m,
+                Err(err_msg) => {
+                    for item in chunk {
+                        let _ = db.mark_attachment_failed(item.attachment_id, &err_msg);
+                        files_failed.fetch_add(1, Ordering::Relaxed);
+                    }
+                    continue;
+                }
+            };
+
+            for mut item in chunk.iter().cloned() {
+                let key = (
+                    item.vk_owner_id.unwrap_or(0),
+                    item.vk_media_id.unwrap_or(0),
+                );
+                if let Some(v_val) = resolved_map.get(&key) {
+                    let meta_str = v_val.to_string();
+                    if let Some(prev_url) = extract_video_preview_url(v_val) {
+                        if let Ok(prev_rel) = download_preview_image(
+                            download_client,
+                            archive_root,
+                            item.peer_id,
+                            item.attachment_id,
+                            &prev_url,
+                            cancel,
+                        )
+                        .await
+                        {
+                            let _ = db.mark_attachment_preview(item.attachment_id, &prev_rel);
+                        }
+                    }
+                    match extract_video_download_target(v_val) {
+                        VideoResolvedTarget::DirectMp4 { url, .. } => {
+                            let _ = db.update_attachment_resolved_media(
+                                item.attachment_id,
+                                Some(&url),
+                                Some("mp4"),
+                                Some("video/mp4"),
+                                "pending",
+                                Some(&meta_str),
+                            );
+                            item.url = Some(url);
+                            item.ext = Some("mp4".into());
+                            item.metadata_json = Some(meta_str);
+                            ready_items.push(item);
+                        }
+                        VideoResolvedTarget::HlsPlaylist { url } => {
+                            let _ = db.update_attachment_resolved_media(
+                                item.attachment_id,
+                                Some(&url),
+                                Some("m3u8"),
+                                Some("application/vnd.apple.mpegurl"),
+                                "pending",
+                                Some(&meta_str),
+                            );
+                            item.url = Some(url);
+                            item.ext = Some("m3u8".into());
+                            item.metadata_json = Some(meta_str);
+                            ready_items.push(item);
+                        }
+                        VideoResolvedTarget::ExternalOnly { .. } => {
+                            let _ = db.update_attachment_resolved_media(
+                                item.attachment_id,
+                                None,
+                                None,
+                                None,
+                                "metadata_only",
+                                Some(&meta_str),
+                            );
+                        }
+                    }
+                } else {
+                    let _ = db.update_attachment_resolved_media(
+                        item.attachment_id,
+                        None,
+                        None,
+                        None,
+                        "metadata_only",
+                        None,
+                    );
+                }
+            }
+        }
+
+        for item in ready_items {
+            if cancel.is_cancelled() {
+                break;
+            }
+            if queued_ids.insert(item.attachment_id) {
                 files_queued.fetch_add(1, Ordering::Relaxed);
-                if tx.send(p).await.is_err() {
+                if tx.send(item).await.is_err() {
                     break;
                 }
             }
-        } else {
-            files_skipped.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}
+
+fn read_header_16(path: &Path) -> [u8; 16] {
+    let mut buf = [0u8; 16];
+    if let Ok(mut f) = File::open(path) {
+        let _ = f.read(&mut buf);
+    }
+    buf
+}
+
+fn extract_preview_from_meta(meta_json: Option<&str>) -> Option<String> {
+    let raw = meta_json?;
+    let val: Value = serde_json::from_str(raw).ok()?;
+    extract_video_preview_url(&val)
+}
+
+fn build_heic_meta(existing_meta: Option<&str>, original_heic_path: Option<&str>) -> String {
+    let mut obj = existing_meta
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| json!({}));
+    if let Some(map) = obj.as_object_mut() {
+        map.insert("convertedFromHeic".into(), Value::Bool(true));
+        if let Some(orig) = original_heic_path {
+            map.insert("originalHeicPath".into(), Value::String(orig.to_string()));
         }
     }
-    Ok(())
+    obj.to_string()
 }
 
 async fn wait_while_paused(pause_rx: &mut watch::Receiver<bool>, cancel: &CancellationToken) {

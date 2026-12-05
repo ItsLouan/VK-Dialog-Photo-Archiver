@@ -140,6 +140,7 @@ fn parse_single_attachment(att: &Value, fallback_date: Option<i64>) -> Option<At
                 att_type: "photo".into(),
                 vk_owner_id: owner_id,
                 vk_media_id: media_id,
+                vk_access_key: None,
                 date,
                 title: payload
                     .get("text")
@@ -189,6 +190,7 @@ fn parse_single_attachment(att: &Value, fallback_date: Option<i64>) -> Option<At
                 att_type: "audio_message".into(),
                 vk_owner_id: owner_id,
                 vk_media_id: media_id,
+                vk_access_key: None,
                 date: fallback_date,
                 title: Some(format!("voice_{}.{}", media_id.unwrap_or(0), ext.as_deref().unwrap_or("ogg"))),
                 ext,
@@ -224,6 +226,7 @@ fn parse_single_attachment(att: &Value, fallback_date: Option<i64>) -> Option<At
                 att_type: "doc".into(),
                 vk_owner_id: payload.get("owner_id").and_then(|v| v.as_i64()),
                 vk_media_id: payload.get("id").and_then(|v| v.as_i64()),
+                vk_access_key: None,
                 date: payload.get("date").and_then(|v| v.as_i64()).or(fallback_date),
                 title,
                 ext,
@@ -240,7 +243,15 @@ fn parse_single_attachment(att: &Value, fallback_date: Option<i64>) -> Option<At
             })
         }
         "video" => {
-            let direct_url = payload
+            let owner_id = payload.get("owner_id").and_then(|v| v.as_i64());
+            let media_id = payload.get("id").and_then(|v| v.as_i64());
+            let access_key = payload
+                .get("access_key")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+
+            let direct_mp4 = payload
                 .get("files")
                 .and_then(|f| {
                     ["mp4_2160", "mp4_1440", "mp4_1080", "mp4_720", "mp4_480", "mp4_360", "mp4_240"]
@@ -248,23 +259,53 @@ fn parse_single_attachment(att: &Value, fallback_date: Option<i64>) -> Option<At
                         .find_map(|k| f.get(*k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()))
                 })
                 .map(|s| s.to_string());
-            let status = if direct_url.is_some() {
+            let hls_url = if direct_mp4.is_none() {
+                payload
+                    .get("files")
+                    .and_then(|f| {
+                        ["hls", "hls_ondemand"]
+                            .iter()
+                            .find_map(|k| f.get(*k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()))
+                    })
+                    .map(|s| s.to_string())
+            } else {
+                None
+            };
+            let resolved_url = direct_mp4.clone().or_else(|| hls_url.clone());
+            let can_resolve_via_api = owner_id.is_some() && media_id.is_some();
+            let status = if resolved_url.is_some() || can_resolve_via_api {
                 "pending"
             } else {
                 "metadata_only"
             };
+            let ext = if direct_mp4.is_some() {
+                Some("mp4".into())
+            } else if hls_url.is_some() {
+                Some("m3u8".into())
+            } else {
+                None
+            };
+            let mime_type = if direct_mp4.is_some() {
+                Some("video/mp4".into())
+            } else if hls_url.is_some() {
+                Some("application/vnd.apple.mpegurl".into())
+            } else {
+                None
+            };
+
             Some(AttachmentInput {
                 att_type: "video".into(),
-                vk_owner_id: payload.get("owner_id").and_then(|v| v.as_i64()),
-                vk_media_id: payload.get("id").and_then(|v| v.as_i64()),
+                vk_owner_id: owner_id,
+                vk_media_id: media_id,
+                vk_access_key: access_key,
                 date: payload.get("date").and_then(|v| v.as_i64()).or(fallback_date),
                 title: payload
                     .get("title")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string()),
-                ext: direct_url.as_ref().map(|_| "mp4".into()),
-                mime_type: direct_url.as_ref().map(|_| "video/mp4".into()),
-                url: direct_url,
+                ext,
+                mime_type,
+                url: resolved_url,
                 width: payload.get("width").and_then(|v| v.as_i64()),
                 height: payload.get("height").and_then(|v| v.as_i64()),
                 duration_sec: payload.get("duration").and_then(|v| v.as_i64()),
@@ -293,6 +334,7 @@ fn parse_single_attachment(att: &Value, fallback_date: Option<i64>) -> Option<At
                 att_type: "audio".into(),
                 vk_owner_id: payload.get("owner_id").and_then(|v| v.as_i64()),
                 vk_media_id: payload.get("id").and_then(|v| v.as_i64()),
+                vk_access_key: None,
                 date: payload.get("date").and_then(|v| v.as_i64()).or(fallback_date),
                 title: Some(title),
                 ext: url.as_ref().map(|_| "mp3".into()),
@@ -319,6 +361,7 @@ fn parse_single_attachment(att: &Value, fallback_date: Option<i64>) -> Option<At
                 att_type: "graffiti".into(),
                 vk_owner_id: payload.get("owner_id").and_then(|v| v.as_i64()),
                 vk_media_id: payload.get("id").and_then(|v| v.as_i64()),
+                vk_access_key: None,
                 date: fallback_date,
                 title: Some("graffiti".into()),
                 ext: Some("png".into()),
@@ -352,6 +395,7 @@ fn parse_single_attachment(att: &Value, fallback_date: Option<i64>) -> Option<At
                 att_type: "sticker".into(),
                 vk_owner_id: payload.get("product_id").and_then(|v| v.as_i64()),
                 vk_media_id: payload.get("sticker_id").and_then(|v| v.as_i64()),
+                vk_access_key: None,
                 date: fallback_date,
                 title: Some(format!(
                     "sticker_{}",
@@ -381,6 +425,7 @@ fn parse_single_attachment(att: &Value, fallback_date: Option<i64>) -> Option<At
                 att_type: other.to_string(),
                 vk_owner_id: payload.get("owner_id").and_then(|v| v.as_i64()),
                 vk_media_id: payload.get("id").and_then(|v| v.as_i64()),
+                vk_access_key: None,
                 date: fallback_date,
                 title,
                 ext: None,

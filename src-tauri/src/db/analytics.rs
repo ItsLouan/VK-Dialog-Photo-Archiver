@@ -328,6 +328,7 @@ mod tests {
                     att_type: "audio_message".into(),
                     vk_owner_id: Some(2),
                     vk_media_id: Some(10),
+                    vk_access_key: None,
                     date: Some(1_700_003_600),
                     title: None,
                     ext: Some("ogg".into()),

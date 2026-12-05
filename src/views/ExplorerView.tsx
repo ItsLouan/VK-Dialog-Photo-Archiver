@@ -391,10 +391,22 @@ export const ExplorerView: React.FC = () => {
                           <div className="space-y-2 pt-1">
                             {m.attachments.map((att) => {
                               const mediaUrl = archiveMediaUrl(att.localPath);
+                              const previewUrl = archiveMediaUrl(att.previewLocalPath);
+                              const isConvertedHeic =
+                                att.attType === "doc" &&
+                                Boolean(att.metadataJson?.includes('"convertedFromHeic":true'));
+                              const isImageDoc =
+                                att.attType === "doc" &&
+                                (att.mimeType?.startsWith("image/") ||
+                                  ["jpg", "jpeg", "png", "webp", "gif"].includes(
+                                    (att.ext ?? "").toLowerCase()
+                                  ));
+
                               if (
                                 (att.attType === "photo" ||
                                   att.attType === "sticker" ||
-                                  att.attType === "graffiti") &&
+                                  att.attType === "graffiti" ||
+                                  isImageDoc) &&
                                 mediaUrl
                               ) {
                                 return (
@@ -402,7 +414,7 @@ export const ExplorerView: React.FC = () => {
                                     key={att.id}
                                     type="button"
                                     onClick={() => setLightboxAtt(att)}
-                                    className="inline-block mr-2 border border-[var(--border)] rounded overflow-hidden hover:border-[var(--accent)] transition-colors"
+                                    className="relative inline-block mr-2 border border-[var(--border)] rounded overflow-hidden hover:border-[var(--accent)] transition-colors"
                                   >
                                     <img
                                       src={mediaUrl}
@@ -410,7 +422,70 @@ export const ExplorerView: React.FC = () => {
                                       className="max-h-44 max-w-60 object-cover block"
                                       loading="lazy"
                                     />
+                                    {isConvertedHeic && (
+                                      <span className="absolute bottom-1 right-1 px-1.5 py-0.5 text-[9px] font-mono-num bg-black/80 text-white rounded">
+                                        HEIC→JPG
+                                      </span>
+                                    )}
                                   </button>
+                                );
+                              }
+                              if (att.attType === "video") {
+                                if (mediaUrl && (att.ext === "mp4" || att.ext === "webm")) {
+                                  return (
+                                    <div key={att.id} className="mono-elevated p-2.5 space-y-2 max-w-md">
+                                      <video
+                                        controls
+                                        preload="metadata"
+                                        poster={previewUrl ?? undefined}
+                                        src={mediaUrl}
+                                        className="w-full max-h-64 rounded bg-black"
+                                      />
+                                      <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                                        <span className="truncate">{att.title || "Видео"}</span>
+                                        <span className="font-mono-num shrink-0">
+                                          {formatBytes(att.sizeBytes)}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <div
+                                    key={att.id}
+                                    className="mono-elevated p-2.5 flex items-center justify-between gap-3 text-xs"
+                                  >
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      {previewUrl && (
+                                        <img
+                                          src={previewUrl}
+                                          alt={att.title || "video"}
+                                          className="w-16 h-10 object-cover rounded border border-[var(--border)] shrink-0"
+                                        />
+                                      )}
+                                      <div className="min-w-0">
+                                        <div className="truncate font-medium">
+                                          {att.title || "Видеозапись"}
+                                        </div>
+                                        <div className="font-mono-num text-[10px] text-[var(--text-muted)]">
+                                          {mediaUrl
+                                            ? `${att.ext?.toUpperCase() || "VIDEO"} · ${formatBytes(att.sizeBytes)}`
+                                            : att.downloadStatus}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    {mediaUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          api.archiveOpenFolder(`media/peer_${att.peerId}/video`)
+                                        }
+                                        className="mono-btn-secondary px-2.5 py-1 text-[11px] shrink-0"
+                                      >
+                                        Открыть папку
+                                      </button>
+                                    )}
+                                  </div>
                                 );
                               }
                               if (att.attType === "audio_message") {

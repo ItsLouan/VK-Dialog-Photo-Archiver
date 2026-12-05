@@ -1,6 +1,6 @@
 [package]
 name = "vk-local-archiver"
-version = "2.0.0"
+version = "2.1.0"
 description = "Secure local archiver, analyzer, and offline viewer for VK dialogs and attachments"
 authors = ["ItsLouan"]
 edition = "2021"
@@ -38,6 +38,14 @@ scraper = "0.22"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 urlencoding = "2"
+heic-rs = "0.1.5"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+opt-level = "s"
