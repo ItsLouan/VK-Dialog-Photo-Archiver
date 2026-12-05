@@ -29,6 +29,104 @@ html.light {
   --subtle-hover: rgba(9, 9, 11, 0.05);
 }
 
+html.monokai {
+  --bg: #1e1f1c;
+  --surface: #272822;
+  --elevated: #31322b;
+  --border: #3e3d32;
+  --border-strong: #575647;
+  --text-primary: #f8f8f2;
+  --text-secondary: #cfcfc2;
+  --text-muted: #8f908a;
+  --accent: #a6e22e;
+  --accent-fg: #1e1f1c;
+  --subtle-hover: rgba(248, 248, 242, 0.06);
+}
+
+html.dracula {
+  --bg: #1e1f29;
+  --surface: #282a36;
+  --elevated: #313442;
+  --border: #44475a;
+  --border-strong: #6272a4;
+  --text-primary: #f8f8f2;
+  --text-secondary: #c9cbe0;
+  --text-muted: #8b93b8;
+  --accent: #bd93f9;
+  --accent-fg: #1e1f29;
+  --subtle-hover: rgba(189, 147, 249, 0.08);
+}
+
+html.nord {
+  --bg: #242933;
+  --surface: #2e3440;
+  --elevated: #3b4252;
+  --border: #434c5e;
+  --border-strong: #4c566a;
+  --text-primary: #eceff4;
+  --text-secondary: #d8dee9;
+  --text-muted: #93a1b8;
+  --accent: #88c0d0;
+  --accent-fg: #242933;
+  --subtle-hover: rgba(136, 192, 208, 0.08);
+}
+
+html.tokyo-night {
+  --bg: #16161e;
+  --surface: #1a1b26;
+  --elevated: #24283b;
+  --border: #2f3549;
+  --border-strong: #414868;
+  --text-primary: #c0caf5;
+  --text-secondary: #9aa5ce;
+  --text-muted: #6e78a0;
+  --accent: #7aa2f7;
+  --accent-fg: #16161e;
+  --subtle-hover: rgba(122, 162, 247, 0.08);
+}
+
+html.catppuccin {
+  --bg: #181825;
+  --surface: #1e1e2e;
+  --elevated: #2a2b3d;
+  --border: #313244;
+  --border-strong: #45475a;
+  --text-primary: #cdd6f4;
+  --text-secondary: #bac2de;
+  --text-muted: #8c92ae;
+  --accent: #cba6f7;
+  --accent-fg: #181825;
+  --subtle-hover: rgba(203, 166, 247, 0.08);
+}
+
+html.gruvbox {
+  --bg: #1d2021;
+  --surface: #282828;
+  --elevated: #32302f;
+  --border: #3c3836;
+  --border-strong: #504945;
+  --text-primary: #ebdbb2;
+  --text-secondary: #d5c4a1;
+  --text-muted: #a89984;
+  --accent: #fabd2f;
+  --accent-fg: #1d2021;
+  --subtle-hover: rgba(250, 189, 47, 0.08);
+}
+
+html.solarized-light {
+  --bg: #eee8d5;
+  --surface: #fdf6e3;
+  --elevated: #f5eedb;
+  --border: #dcd4bf;
+  --border-strong: #b8b09c;
+  --text-primary: #073642;
+  --text-secondary: #586e75;
+  --text-muted: #657b83;
+  --accent: #268bd2;
+  --accent-fg: #fdf6e3;
+  --subtle-hover: rgba(38, 139, 210, 0.08);
+}
+
 * {
   box-sizing: border-box;
 }

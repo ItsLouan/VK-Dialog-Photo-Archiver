@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build NSIS installer & portable binary
+        shell: pwsh
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ env.USERPROFILE }}\\.cargo=/cargo --remap-path-prefix=${{ github.workspace }}=/src"
+        run: |
+          npm run tauri build
+          npx tauri build --no-bundle
+
+      - name: Prepare release artifacts and SHA256SUMS
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          Copy-Item "src-tauri\target\release\bundle\nsis\VK Local Archiver_${tag}_x64-setup.exe" "dist-release\VK-Local-Archiver_${tag}_x64-setup.exe"
+          Copy-Item "src-tauri\target\release\vk-local-archiver.exe" "dist-release\VK-Local-Archiver_${tag}_x64-portable.exe"
+          $files = @("VK-Local-Archiver_${tag}_x64-portable.exe", "VK-Local-Archiver_${tag}_x64-setup.exe")
+          $sums = foreach ($f in $files) {
+            $h = (Get-FileHash (Join-Path "dist-release" $f) -Algorithm SHA256).Hash.ToLower()
+            "$h  $f"
+          }
+          $sums | Set-Content "dist-release\SHA256SUMS.txt" -Encoding UTF8
+
+      - name: Upload GitHub Release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist-release/*.exe
+            dist-release/SHA256SUMS.txt

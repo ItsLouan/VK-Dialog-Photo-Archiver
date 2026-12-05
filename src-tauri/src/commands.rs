@@ -1,3 +1,4 @@
+use crate::auth::bridge::{AuthBridgeManager, AuthBridgeSessionDto};
 use crate::auth::pkce::run_vk_id_pkce_flow;
 use crate::auth::{extract_token, AuthManager, AuthStatusDto};
 use crate::db::analytics::DialogAnalyticsDto;
@@ -10,6 +11,10 @@ use crate::error::{AppError, SerializedError};
 use crate::importer::vk_zip::{import_vk_archive_zip, ImportSummary};
 use crate::settings::{save_settings, AppSettings};
 use crate::sync::engine::{StartSyncRequest, SyncEngine, SyncProgressEvent};
+use crate::updater::{
+    check_for_updates, detect_install_kind, download_and_verify_update,
+    validate_downloaded_update_path, DownloadedUpdateDto, UpdateInfoDto,
+};
 use crate::vk::client::VkApiClient;
 use crate::vk::types::ConversationsPage;
 use std::fs;
@@ -22,6 +27,7 @@ pub struct AppState {
     pub settings: Arc<RwLock<AppSettings>>,
     pub db: Arc<RwLock<Database>>,
     pub auth: AuthManager,
+    pub bridge: AuthBridgeManager,
     pub vk: VkApiClient,
     pub sync: SyncEngine,
 }
@@ -410,6 +416,63 @@ pub async fn open_external_url(app: AppHandle, url: String) -> Result<(), Serial
     app.opener()
         .open_url(trimmed, None::<&str>)
         .map_err(|e| AppError::Other(format!("Не удалось открыть браузер: {e}")).into())
+}
+
+#[tauri::command]
+pub async fn auth_start_browser_bridge(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    remember: bool,
+) -> Result<AuthBridgeSessionDto, SerializedError> {
+    state
+        .bridge
+        .start_session(app, state.auth.clone(), state.vk.clone(), remember)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn auth_stop_browser_bridge(state: State<'_, AppState>) -> Result<(), SerializedError> {
+    state.bridge.stop().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Result<UpdateInfoDto, SerializedError> {
+    let current = app.package_info().version.to_string();
+    check_for_updates(&current).await.map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn update_download_and_verify(
+    asset_url: String,
+    asset_name: String,
+    sha256sums_url: Option<String>,
+) -> Result<DownloadedUpdateDto, SerializedError> {
+    download_and_verify_update(&asset_url, &asset_name, sha256sums_url.as_deref())
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn update_launch_installer(
+    app: AppHandle,
+    file_path: String,
+) -> Result<(), SerializedError> {
+    let canon = validate_downloaded_update_path(&file_path)?;
+    let kind = detect_install_kind();
+    if kind == "setup" {
+        app.opener()
+            .open_path(canon.to_string_lossy().as_ref(), None::<&str>)
+            .map_err(|e| AppError::Other(format!("Не удалось запустить установщик: {e}")).into())
+    } else {
+        let parent = canon
+            .parent()
+            .ok_or_else(|| AppError::Other("Не удалось определить папку обновления".into()))?;
+        app.opener()
+            .open_path(parent.to_string_lossy().as_ref(), None::<&str>)
+            .map_err(|e| AppError::Other(format!("Не удалось открыть папку обновления: {e}")).into())
+    }
 }
 
 #[cfg(test)]

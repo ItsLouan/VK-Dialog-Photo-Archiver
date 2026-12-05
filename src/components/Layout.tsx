@@ -1,25 +1,29 @@
 import React from "react";
 import {
+  ArrowUpCircle,
   AudioLines,
   BarChart3,
   DownloadCloud,
   FileArchive,
   FolderSearch,
   Moon,
+  Palette,
   Settings,
   Sun,
 } from "lucide-react";
-import type { AppView, AuthStatusDto } from "../types/archive";
+import type { AppView, AuthStatusDto, UpdateInfoDto } from "../types/archive";
 import { api } from "../api/tauri";
+import { getThemePreset, type ThemeId } from "../utils/themes";
 import pkg from "../../package.json";
 
 interface LayoutProps {
   activeView: AppView;
   onNavigate: (v: AppView) => void;
-  theme: "dark" | "light";
+  theme: ThemeId;
   onToggleTheme: () => void;
   auth: AuthStatusDto | null;
   syncState: string;
+  updateInfo?: UpdateInfoDto | null;
   children: React.ReactNode;
 }
 
@@ -39,8 +43,10 @@ export const Layout: React.FC<LayoutProps> = ({
   onToggleTheme,
   auth,
   syncState,
+  updateInfo,
   children,
 }) => {
+  const themePreset = getThemePreset(theme);
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--text-primary)]">
       {/* Monochrome Sidebar Rail */}
@@ -116,24 +122,36 @@ export const Layout: React.FC<LayoutProps> = ({
             </div>
           </button>
 
+          {updateInfo?.updateAvailable && (
+            <button
+              type="button"
+              onClick={() => onNavigate("settings")}
+              className="w-full mono-elevated px-2.5 py-1.5 text-[11px] flex items-center justify-between border border-[var(--accent)] text-[var(--text-primary)] hover:bg-[var(--subtle-hover)] transition-colors"
+            >
+              <span className="flex items-center gap-1.5">
+                <ArrowUpCircle className="w-3.5 h-3.5" />
+                <span>Доступно v{updateInfo.latestVersion}</span>
+              </span>
+              <span className="text-[10px] text-[var(--text-muted)]">Обновить</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onToggleTheme}
             className="w-full mono-btn-secondary px-3 py-1.5 text-xs flex items-center justify-between"
+            title="Переключить тему оформления"
           >
-            <span>Тема интерфейса</span>
+            <span>Тема</span>
             <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
               {theme === "dark" ? (
-                <>
-                  <Moon className="w-3.5 h-3.5" />
-                  <span>Dark</span>
-                </>
+                <Moon className="w-3.5 h-3.5" />
+              ) : theme === "light" ? (
+                <Sun className="w-3.5 h-3.5" />
               ) : (
-                <>
-                  <Sun className="w-3.5 h-3.5" />
-                  <span>Light</span>
-                </>
+                <Palette className="w-3.5 h-3.5" />
               )}
+              <span>{themePreset.shortName}</span>
             </span>
           </button>
 

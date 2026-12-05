@@ -2,10 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppSettings,
+  AuthBridgeSessionDto,
   AuthStatusDto,
   CaptchaPromptEvent,
   ConversationsPage,
   DialogAnalyticsDto,
+  DownloadedUpdateDto,
   ExportResult,
   ImportProgressEvent,
   ImportSummary,
@@ -14,6 +16,7 @@ import type {
   SearchHitDto,
   SyncLogEvent,
   SyncProgressEvent,
+  UpdateInfoDto,
   VoiceMessageItemDto,
 } from "../types/archive";
 
@@ -107,6 +110,22 @@ export const api = {
   importVkZip: (zipPath: string) =>
     invoke<ImportSummary>("import_vk_zip", { zipPath }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+  authStartBrowserBridge: (remember: boolean) =>
+    invoke<AuthBridgeSessionDto>("auth_start_browser_bridge", { remember }),
+  authStopBrowserBridge: () => invoke<void>("auth_stop_browser_bridge"),
+  updateCheck: () => invoke<UpdateInfoDto>("update_check"),
+  updateDownloadAndVerify: (
+    assetUrl: string,
+    assetName: string,
+    sha256sumsUrl?: string | null
+  ) =>
+    invoke<DownloadedUpdateDto>("update_download_and_verify", {
+      assetUrl,
+      assetName,
+      sha256sumsUrl: sha256sumsUrl ?? null,
+    }),
+  updateLaunchInstaller: (filePath: string) =>
+    invoke<void>("update_launch_installer", { filePath }),
 
   onSyncProgress: (cb: (ev: SyncProgressEvent) => void): Promise<UnlistenFn> =>
     hasTauriRuntime()
@@ -123,5 +142,9 @@ export const api = {
   onImportProgress: (cb: (ev: ImportProgressEvent) => void): Promise<UnlistenFn> =>
     hasTauriRuntime()
       ? listen<ImportProgressEvent>("import:progress", (e) => cb(e.payload))
+      : Promise.resolve(() => {}),
+  onAuthBridgeCompleted: (cb: (ev: AuthStatusDto) => void): Promise<UnlistenFn> =>
+    hasTauriRuntime()
+      ? listen<AuthStatusDto>("auth:bridge-completed", (e) => cb(e.payload))
       : Promise.resolve(() => {}),
 };

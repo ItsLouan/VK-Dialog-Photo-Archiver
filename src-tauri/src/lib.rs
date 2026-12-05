@@ -6,8 +6,10 @@ pub mod importer;
 pub mod protocol;
 pub mod settings;
 pub mod sync;
+pub mod updater;
 pub mod vk;
 
+use crate::auth::bridge::AuthBridgeManager;
 use crate::auth::AuthManager;
 use crate::commands::AppState;
 use crate::db::Database;
@@ -32,6 +34,7 @@ pub fn run() {
     let vk_client = VkApiClient::new().expect("Failed to create VK HTTP client");
     let sync_engine = SyncEngine::new();
     let auth_mgr = AuthManager::new();
+    let auth_bridge = AuthBridgeManager::new();
 
     let proto_settings = settings_arc.clone();
 
@@ -49,6 +52,7 @@ pub fn run() {
             settings: settings_arc,
             db: db_arc,
             auth: auth_mgr,
+            bridge: auth_bridge,
             vk: vk_client,
             sync: sync_engine,
         })
@@ -56,8 +60,10 @@ pub fn run() {
             if let WindowEvent::CloseRequested { .. } = event {
                 let state = window.state::<AppState>();
                 let sync = state.sync.clone();
+                let bridge = state.bridge.clone();
                 tauri::async_runtime::spawn(async move {
                     sync.stop().await;
+                    bridge.stop().await;
                 });
             }
         })
@@ -88,6 +94,11 @@ pub fn run() {
             commands::archive_export_dialog,
             commands::import_vk_zip,
             commands::open_external_url,
+            commands::auth_start_browser_bridge,
+            commands::auth_stop_browser_bridge,
+            commands::update_check,
+            commands::update_download_and_verify,
+            commands::update_launch_installer,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,25 +1,38 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
+  CheckCircle2,
   ClipboardPaste,
+  Download,
   ExternalLink,
   FolderOpen,
   KeyRound,
   LogOut,
+  Palette,
+  Plug,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
 import pkg from "../../package.json";
 import { api } from "../api/tauri";
-import type { AppSettings, AuthStatusDto } from "../types/archive";
+import type {
+  AppSettings,
+  AuthBridgeSessionDto,
+  AuthStatusDto,
+  DownloadedUpdateDto,
+  UpdateInfoDto,
+} from "../types/archive";
 import { formatError } from "../utils/format";
+import { THEME_PRESETS, type ThemeId } from "../utils/themes";
 
 interface SettingsViewProps {
   auth: AuthStatusDto | null;
   settings: AppSettings;
   onAuthChange: (a: AuthStatusDto) => void;
   onSettingsChange: (s: AppSettings) => void;
+  updateInfo?: UpdateInfoDto | null;
+  onUpdateInfoChange?: (u: UpdateInfoDto) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -27,15 +40,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   onAuthChange,
   onSettingsChange,
+  updateInfo = null,
+  onUpdateInfoChange,
 }) => {
   const [tokenInput, setTokenInput] = useState("");
   const [rememberToken, setRememberToken] = useState(settings.rememberToken);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [awaitingToken, setAwaitingToken] = useState(false);
+  const [bridgeSession, setBridgeSession] = useState<AuthBridgeSessionDto | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [downloadedUpdate, setDownloadedUpdate] = useState<DownloadedUpdateDto | null>(null);
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     setRememberToken(settings.rememberToken);
   }, [settings.rememberToken]);
+
+  useEffect(() => {
+    if (auth?.authenticated && bridgeSession) {
+      setBridgeSession(null);
+    }
+  }, [auth?.authenticated, bridgeSession]);
+
+  useEffect(() => {
+    if (!awaitingToken) return;
+    const timer = window.setTimeout(() => setAwaitingToken(false), 180_000);
+
+    const onFocus = async () => {
+      try {
+        const clip = (await navigator.clipboard.readText()).trim();
+        if (!clip.includes("access_token=")) return;
+        setAwaitingToken(false);
+        const ok = await handleTokenLogin(clip);
+        if (ok) {
+          try {
+            await navigator.clipboard.writeText("");
+          } catch {
+            // ignore clipboard write restrictions
+          }
+        }
+      } catch {
+        // ignore clipboard permission errors on focus
+      }
+    };
+
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [awaitingToken]);
 
   const handleTokenLogin = async (rawVal?: string): Promise<boolean> => {
     const val = (rawVal ?? tokenInput).trim();
@@ -102,7 +158,79 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleOpenExternal = (url: string) => {
+    if (url.startsWith("https://vkhost.github.io")) {
+      setAwaitingToken(true);
+    }
     api.openExternalUrl(url).catch((e) => setStatusMsg(formatError(e)));
+  };
+
+  const handleStartBridge = async () => {
+    setStatusMsg(null);
+    try {
+      const sess = await api.authStartBrowserBridge(rememberToken);
+      setBridgeSession(sess);
+    } catch (e) {
+      setStatusMsg(formatError(e));
+    }
+  };
+
+  const handleStopBridge = async () => {
+    setBridgeSession(null);
+    try {
+      await api.authStopBrowserBridge();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateMsg(null);
+    try {
+      const info = await api.updateCheck();
+      onUpdateInfoChange?.(info);
+      setUpdateMsg(
+        info.updateAvailable
+          ? `Доступна новая версия v${info.latestVersion}.`
+          : `Установлена актуальная версия v${info.currentVersion}.`
+      );
+    } catch (e) {
+      setUpdateMsg(formatError(e));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleDownloadUpdate = async () => {
+    if (!updateInfo?.assetUrl || !updateInfo.assetName) return;
+    setDownloadingUpdate(true);
+    setUpdateMsg(null);
+    try {
+      const res = await api.updateDownloadAndVerify(
+        updateInfo.assetUrl,
+        updateInfo.assetName,
+        updateInfo.sha256sumsUrl
+      );
+      setDownloadedUpdate(res);
+      setUpdateMsg(
+        res.verified
+          ? `Файл ${res.fileName} скачан и проверен по SHA-256.`
+          : `Файл ${res.fileName} скачан (SHA-256: ${res.sha256.slice(0, 12)}...).`
+      );
+    } catch (e) {
+      setUpdateMsg(formatError(e));
+    } finally {
+      setDownloadingUpdate(false);
+    }
+  };
+
+  const handleLaunchUpdate = async () => {
+    if (!downloadedUpdate) return;
+    try {
+      await api.updateLaunchInstaller(downloadedUpdate.filePath);
+    } catch (e) {
+      setUpdateMsg(formatError(e));
+    }
   };
 
   const handleLogout = async () => {
@@ -303,6 +431,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
             <span>Сохранять токен в защищённом системном хранилище (Windows Credential Manager)</span>
           </label>
+          {awaitingToken && (
+            <div className="text-[11px] text-[var(--text-muted)]">
+              Ожидаю возврата в окно приложения с токеном в буфере обмена...
+            </div>
+          )}
+        </div>
+
+        {/* Optional Browser Extension Bridge */}
+        <div className="border-t border-[var(--border)] pt-3 space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
+              <Plug className="w-3.5 h-3.5" />
+              <span>Быстрая передача через расширение браузера (127.0.0.1)</span>
+            </span>
+            {bridgeSession ? (
+              <button
+                type="button"
+                onClick={handleStopBridge}
+                className="mono-btn-secondary px-2.5 py-1 text-[11px]"
+              >
+                Отменить
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleStartBridge}
+                className="mono-btn-secondary px-2.5 py-1 text-[11px]"
+              >
+                Подключить расширение
+              </button>
+            )}
+          </div>
+          {bridgeSession && (
+            <div className="mono-elevated p-2.5 flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-mono-num truncate">
+                Код: {bridgeSession.port}:{bridgeSession.nonce}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  navigator.clipboard
+                    .writeText(`${bridgeSession.port}:${bridgeSession.nonce}`)
+                    .catch(() => {})
+                }
+                className="mono-btn-secondary px-2 py-0.5 text-[10px] shrink-0"
+              >
+                Копировать код
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -334,12 +512,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Engine Limits, HEIC & Theme */}
+      {/* Theme Presets */}
+      <div className="mono-card p-5 space-y-3">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider">
+          <Palette className="w-4 h-4" />
+          <span>Тема оформления</span>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {THEME_PRESETS.map((preset) => {
+            const active = settings.theme === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleUpdateLimits({ theme: preset.id as ThemeId })}
+                className={`p-2.5 rounded-[5px] border text-left transition-colors flex items-center justify-between gap-2 ${
+                  active
+                    ? "border-[var(--accent)] bg-[var(--elevated)]"
+                    : "border-[var(--border)] bg-[var(--bg)] hover:border-[var(--border-strong)]"
+                }`}
+              >
+                <span className="text-xs font-medium truncate">{preset.name}</span>
+                <span className="flex items-center gap-1 shrink-0">
+                  {preset.preview.map((col, idx) => (
+                    <span
+                      key={idx}
+                      className="w-2.5 h-2.5 rounded-full border border-[var(--border-strong)]"
+                      style={{ backgroundColor: col }}
+                    />
+                  ))}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Engine Limits & HEIC */}
       <div className="mono-card p-5 space-y-4">
         <div className="text-xs font-semibold uppercase tracking-wider">
-          Обработка медиа, производительность и вид
+          Обработка медиа и производительность
         </div>
-        <div className="grid grid-cols-3 gap-4 text-xs">
+        <div className="grid grid-cols-2 gap-4 text-xs">
           <div className="space-y-1">
             <label className="text-[var(--text-secondary)] block">Потоки загрузки (1–8)</label>
             <input
@@ -366,19 +580,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="mono-input w-full px-2.5 py-1.5 font-mono-num"
             />
           </div>
-          <div className="space-y-1">
-            <label className="text-[var(--text-secondary)] block">Монохромная тема</label>
-            <select
-              value={settings.theme}
-              onChange={(e) =>
-                handleUpdateLimits({ theme: e.target.value === "light" ? "light" : "dark" })
-              }
-              className="mono-input w-full px-2.5 py-1.5"
-            >
-              <option value="dark">Obsidian Dark</option>
-              <option value="light">Paper Light</option>
-            </select>
-          </div>
         </div>
 
         <div className="border-t border-[var(--border)] pt-3 space-y-2">
@@ -401,6 +602,98 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </label>
           )}
         </div>
+      </div>
+
+      {/* App Updates */}
+      <div className="mono-card p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider">
+            <Download className="w-4 h-4" />
+            <span>Обновления приложения</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleCheckUpdates}
+            disabled={checkingUpdate}
+            className="mono-btn-secondary px-2.5 py-1 text-[11px] flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3 h-3 ${checkingUpdate ? "animate-spin" : ""}`} />
+            <span>{checkingUpdate ? "Проверка..." : "Проверить обновления"}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+          <span className="text-[var(--text-secondary)] font-mono-num">
+            Текущая версия: v{pkg.version}
+          </span>
+          <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.autoCheckUpdates}
+              onChange={(e) => handleUpdateLimits({ autoCheckUpdates: e.target.checked })}
+            />
+            <span>Проверять обновления при запуске</span>
+          </label>
+        </div>
+
+        {updateMsg && <div className="mono-elevated px-3 py-2 text-xs">{updateMsg}</div>}
+
+        {updateInfo?.updateAvailable && (
+          <div className="mono-elevated p-3.5 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold">
+                Новая версия v{updateInfo.latestVersion} ({updateInfo.installKind})
+              </span>
+              <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
+                {updateInfo.assetName ?? "GitHub Releases"}
+              </span>
+            </div>
+            {updateInfo.releaseNotes && (
+              <p className="m-0 text-[11px] text-[var(--text-secondary)] whitespace-pre-line line-clamp-4">
+                {updateInfo.releaseNotes}
+              </p>
+            )}
+            <div className="flex items-center gap-2 flex-wrap">
+              {updateInfo.assetUrl && updateInfo.assetName && !downloadedUpdate && (
+                <button
+                  type="button"
+                  onClick={handleDownloadUpdate}
+                  disabled={downloadingUpdate}
+                  className="mono-btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>
+                    {downloadingUpdate ? "Загрузка и проверка..." : "Скачать и проверить SHA-256"}
+                  </span>
+                </button>
+              )}
+              {downloadedUpdate && (
+                <button
+                  type="button"
+                  onClick={handleLaunchUpdate}
+                  className="mono-btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>
+                    {downloadedUpdate.installKind === "setup"
+                      ? "Запустить установщик"
+                      : "Открыть папку Portable"}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  handleOpenExternal("https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases")
+                }
+                className="mono-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Страница релиза</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* About & Usage */}

@@ -1,3 +1,5 @@
+import type { ThemeId } from "../utils/themes";
+
 export interface SerializedError {
   code: string;
   message: string;
@@ -26,11 +28,39 @@ export interface AppSettings {
   archiveRoot: string;
   downloadWorkers: number;
   maxFileSizeMb: number;
-  theme: "dark" | "light";
+  theme: ThemeId;
   rememberToken: boolean;
   enabledMediaTypes: string[];
   convertHeicToJpg: boolean;
   keepOriginalHeic: boolean;
+  autoCheckUpdates: boolean;
+}
+
+export interface UpdateInfoDto {
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt: string | null;
+  installKind: "setup" | "portable";
+  assetName: string | null;
+  assetUrl: string | null;
+  sha256sumsUrl: string | null;
+}
+
+export interface DownloadedUpdateDto {
+  filePath: string;
+  fileName: string;
+  sha256: string;
+  verified: boolean;
+  installKind: "setup" | "portable";
+}
+
+export interface AuthBridgeSessionDto {
+  port: number;
+  nonce: string;
+  expiresInSec: number;
 }
 
 export interface VkConversationSummary {

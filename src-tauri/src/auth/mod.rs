@@ -1,3 +1,4 @@
+pub mod bridge;
 pub mod pkce;
 
 use crate::error::AppError;

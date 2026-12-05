@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <title>VK Local Archiver Connector</title>
+    <style>
+      body {
+        width: 300px;
+        margin: 0;
+        padding: 12px;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #09090b;
+        color: #fafafa;
+        font-size: 12px;
+      }
+      h3 {
+        margin: 0 0 8px 0;
+        font-size: 13px;
+      }
+      label {
+        display: block;
+        color: #a1a1aa;
+        margin-bottom: 4px;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 6px 8px;
+        background: #18181b;
+        border: 1px solid #27272a;
+        border-radius: 4px;
+        color: #fafafa;
+        font-family: monospace;
+        font-size: 12px;
+        margin-bottom: 10px;
+      }
+      button {
+        width: 100%;
+        padding: 7px 10px;
+        border: 0;
+        border-radius: 4px;
+        background: #fafafa;
+        color: #09090b;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #status {
+        margin-top: 8px;
+        font-size: 11px;
+        color: #a1a1aa;
+        word-break: break-word;
+      }
+    </style>
+  </head>
+  <body>
+    <h3>VK Local Archiver</h3>
+    <label for="pairing">Код подключения (port:nonce из Настроек)</label>
+    <input id="pairing" type="text" placeholder="например 54321:abcd..." />
+    <button id="sendBtn" type="button">Передать токен с текущей вкладки</button>
+    <div id="status">Откройте vkhost.github.io → vk.com → «Разрешить», затем нажмите кнопку выше.</div>
+    <script src="popup.js"></script>
+  </body>
+</html>

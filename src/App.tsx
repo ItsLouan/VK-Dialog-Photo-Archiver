@@ -9,7 +9,9 @@ import type {
   CaptchaPromptEvent,
   SyncLogEvent,
   SyncProgressEvent,
+  UpdateInfoDto,
 } from "./types/archive";
+import { applyThemeClass, getNextThemeId, type ThemeId } from "./utils/themes";
 import { AnalyticsView } from "./views/AnalyticsView";
 import { ExplorerView } from "./views/ExplorerView";
 import { ImportView } from "./views/ImportView";
@@ -34,6 +36,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   ],
   convertHeicToJpg: true,
   keepOriginalHeic: true,
+  autoCheckUpdates: true,
 };
 
 const INITIAL_PROGRESS: SyncProgressEvent = {
@@ -58,6 +61,7 @@ export const App: React.FC = () => {
   const [progress, setProgress] = useState<SyncProgressEvent>(INITIAL_PROGRESS);
   const [logs, setLogs] = useState<SyncLogEvent[]>([]);
   const [captcha, setCaptcha] = useState<CaptchaPromptEvent | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfoDto | null>(null);
 
   useEffect(() => {
     if (["stopped", "completed", "error", "idle"].includes(progress.state)) {
@@ -72,6 +76,9 @@ export const App: React.FC = () => {
       .then((s) => {
         setSettings(s);
         applyThemeClass(s.theme);
+        if (s.autoCheckUpdates) {
+          api.updateCheck().then(setUpdateInfo).catch(() => {});
+        }
       })
       .catch(() => {});
 
@@ -88,6 +95,7 @@ export const App: React.FC = () => {
     let unlistenProgress: (() => void) | null = null;
     let unlistenLog: (() => void) | null = null;
     let unlistenCaptcha: (() => void) | null = null;
+    let unlistenBridge: (() => void) | null = null;
 
     api.onSyncProgress(setProgress).then((fn) => {
       if (disposed) fn();
@@ -105,20 +113,19 @@ export const App: React.FC = () => {
       if (disposed) fn();
       else unlistenCaptcha = fn;
     });
+    api.onAuthBridgeCompleted(setAuth).then((fn) => {
+      if (disposed) fn();
+      else unlistenBridge = fn;
+    });
 
     return () => {
       disposed = true;
       unlistenProgress?.();
       unlistenLog?.();
       unlistenCaptcha?.();
+      unlistenBridge?.();
     };
   }, []);
-
-  const applyThemeClass = (theme: "dark" | "light") => {
-    const root = document.documentElement;
-    root.classList.remove("dark", "light");
-    root.classList.add(theme);
-  };
 
   const handleSettingsChange = (next: AppSettings) => {
     setSettings(next);
@@ -126,7 +133,7 @@ export const App: React.FC = () => {
   };
 
   const handleToggleTheme = async () => {
-    const nextTheme: "dark" | "light" = settings.theme === "dark" ? "light" : "dark";
+    const nextTheme: ThemeId = getNextThemeId(settings.theme);
     applyThemeClass(nextTheme);
     const updated = { ...settings, theme: nextTheme };
     setSettings(updated);
@@ -145,6 +152,7 @@ export const App: React.FC = () => {
       onToggleTheme={handleToggleTheme}
       auth={auth}
       syncState={progress.state}
+      updateInfo={updateInfo}
     >
       {view === "sync" && (
         <SyncView
@@ -165,6 +173,8 @@ export const App: React.FC = () => {
           settings={settings}
           onAuthChange={setAuth}
           onSettingsChange={handleSettingsChange}
+          updateInfo={updateInfo}
+          onUpdateInfoChange={setUpdateInfo}
         />
       )}
       {captcha && (

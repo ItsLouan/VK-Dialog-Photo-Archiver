@@ -14,6 +14,18 @@ pub const DEFAULT_MEDIA_TYPES: &[&str] = &[
     "sticker",
 ];
 
+pub const VALID_THEMES: &[&str] = &[
+    "dark",
+    "light",
+    "monokai",
+    "dracula",
+    "nord",
+    "tokyo-night",
+    "catppuccin",
+    "gruvbox",
+    "solarized-light",
+];
+
 fn default_true() -> bool {
     true
 }
@@ -31,6 +43,8 @@ pub struct AppSettings {
     pub convert_heic_to_jpg: bool,
     #[serde(default = "default_true")]
     pub keep_original_heic: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -44,6 +58,7 @@ impl Default for AppSettings {
             enabled_media_types: DEFAULT_MEDIA_TYPES.iter().map(|s| (*s).to_string()).collect(),
             convert_heic_to_jpg: true,
             keep_original_heic: true,
+            auto_check_updates: true,
         }
     }
 }
@@ -52,7 +67,7 @@ impl AppSettings {
     pub fn normalized(mut self) -> Self {
         self.download_workers = self.download_workers.clamp(1, 8);
         self.max_file_size_mb = self.max_file_size_mb.clamp(10, 4096);
-        if self.theme != "light" && self.theme != "dark" {
+        if !VALID_THEMES.contains(&self.theme.as_str()) {
             self.theme = "dark".to_string();
         }
         if self.archive_root.as_os_str().is_empty() {
@@ -140,6 +155,7 @@ mod tests {
             enabled_media_types: vec!["photo".into(), "audio_message".into()],
             convert_heic_to_jpg: true,
             keep_original_heic: false,
+            auto_check_updates: false,
         };
         let saved = save_settings_to_path(&cfg_path, &input).unwrap();
         assert_eq!(saved.download_workers, 8);
@@ -152,6 +168,12 @@ mod tests {
         assert!(loaded.remember_token);
         assert!(loaded.convert_heic_to_jpg);
         assert!(!loaded.keep_original_heic);
+        assert!(!loaded.auto_check_updates);
+
+        let mut monokai_cfg = loaded;
+        monokai_cfg.theme = "monokai".into();
+        let saved_monokai = save_settings_to_path(&cfg_path, &monokai_cfg).unwrap();
+        assert_eq!(saved_monokai.theme, "monokai");
     }
 
     #[test]
@@ -170,5 +192,6 @@ mod tests {
         let loaded = load_settings_from_path(&cfg_path).unwrap();
         assert!(loaded.convert_heic_to_jpg);
         assert!(loaded.keep_original_heic);
+        assert!(loaded.auto_check_updates);
     }
 }

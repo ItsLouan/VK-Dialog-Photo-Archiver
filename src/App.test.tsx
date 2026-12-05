@@ -26,6 +26,11 @@ describe("App Monochrome UI", () => {
     expect(screen.getByText("Настройки и безопасность")).toBeTruthy();
     expect(screen.getByText(/Как получить токен для входа/i)).toBeTruthy();
     expect(screen.getByText(/Открыть vkhost\.github\.io/i)).toBeTruthy();
+    expect(screen.getByText(/Тема оформления/i)).toBeTruthy();
+    expect(screen.getByText("Monokai")).toBeTruthy();
+    expect(screen.getByText("Dracula")).toBeTruthy();
+    expect(screen.getByText("Nord")).toBeTruthy();
+    expect(screen.getByText(/Обновления приложения/i)).toBeTruthy();
     expect(screen.getByText(/О приложении и использовании/i)).toBeTruthy();
     expect(screen.getAllByText(/ItsLouan/i).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Войти через VK ID/i)).toBeNull();
@@ -33,11 +38,11 @@ describe("App Monochrome UI", () => {
       screen.getByText(/Конвертировать HEIC-фотографии из документов в JPG/i)
     ).toBeTruthy();
 
-    const themeBtn = screen.getByText("Тема интерфейса").closest("button")!;
+    const themeBtn = screen.getByTitle("Переключить тему оформления");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
     fireEvent.click(themeBtn);
     expect(document.documentElement.classList.contains("light")).toBe(true);
     fireEvent.click(themeBtn);
-    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.classList.contains("monokai")).toBe(true);
   });
 });
