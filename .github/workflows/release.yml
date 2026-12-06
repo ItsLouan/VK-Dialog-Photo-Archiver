@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*.*.*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -20,12 +21,20 @@ jobs:
         run: |
           $skip = "false"
           try {
-            $rel = gh release view "${{ github.ref_name }}" --json assets 2>$null | ConvertFrom-Json
+            $headers = @{
+              Authorization = "Bearer $env:GH_TOKEN"
+              Accept        = "application/vnd.github+json"
+            }
+            $uri = "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ github.ref_name }}"
+            $rel = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get -ErrorAction Stop
             if ($rel -and $rel.assets -and $rel.assets.Count -gt 0) {
               $skip = "true"
             }
-          } catch {}
+          } catch {
+            $skip = "false"
+          }
           "skip=$skip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $global:LASTEXITCODE = 0
 
       - uses: actions/checkout@v4
         if: steps.check_release.outputs.skip != 'true'
