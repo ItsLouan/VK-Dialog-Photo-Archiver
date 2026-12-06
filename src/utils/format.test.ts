@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   archiveMediaUrl,
+  downloadStatusLabel,
   formatBytes,
   formatDuration,
   formatEta,
   parseWaveform,
+  peerTypeLabel,
+  syncStateLabel,
 } from "./format";
 
 describe("format utilities", () => {
@@ -29,5 +32,15 @@ describe("format utilities", () => {
   it("normalizes archive media URLs without leading slashes", () => {
     const url = archiveMediaUrl("media\\peer_1\\photos\\pic.jpg");
     expect(url).toContain("media/peer_1/photos/pic.jpg");
+  });
+
+  it("maps peer types, sync states, and download statuses to Russian labels", () => {
+    expect(peerTypeLabel("user")).toBe("Личный чат");
+    expect(peerTypeLabel("chat")).toBe("Беседа");
+    expect(peerTypeLabel("group")).toBe("Сообщество");
+    expect(syncStateLabel("idle")).toBe("Ожидание");
+    expect(syncStateLabel("running")).toBe("Идёт загрузка");
+    expect(downloadStatusLabel("downloaded")).toBe("Скачано");
+    expect(downloadStatusLabel("metadata_only")).toBe("Только описание");
   });
 });

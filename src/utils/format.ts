@@ -96,6 +96,55 @@ export function archiveMediaUrl(relativePath: string | null | undefined): string
   return `archive://localhost/${encoded}`;
 }
 
+export function peerTypeLabel(peerType: string): string {
+  switch (peerType) {
+    case "user":
+      return "Личный чат";
+    case "chat":
+      return "Беседа";
+    case "group":
+      return "Сообщество";
+    default:
+      return peerType;
+  }
+}
+
+export function syncStateLabel(state: string): string {
+  switch (state) {
+    case "idle":
+      return "Ожидание";
+    case "running":
+      return "Идёт загрузка";
+    case "paused":
+      return "На паузе";
+    case "stopping":
+      return "Остановка...";
+    case "stopped":
+      return "Остановлено";
+    case "completed":
+      return "Завершено";
+    case "error":
+      return "Ошибка";
+    default:
+      return state;
+  }
+}
+
+export function downloadStatusLabel(status: string): string {
+  switch (status) {
+    case "pending":
+      return "В очереди";
+    case "downloaded":
+      return "Скачано";
+    case "failed":
+      return "Ошибка";
+    case "metadata_only":
+      return "Только описание";
+    default:
+      return status;
+  }
+}
+
 export function formatError(err: unknown): string {
   if (typeof err === "string") return err;
   if (err && typeof err === "object" && "message" in err) {

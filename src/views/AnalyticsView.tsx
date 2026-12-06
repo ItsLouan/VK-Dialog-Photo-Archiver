@@ -89,9 +89,9 @@ export const AnalyticsView: React.FC = () => {
     <div className="flex-1 flex flex-col h-full overflow-y-auto p-5 gap-4">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-lg font-semibold m-0">Анализатор переписок</h1>
+          <h1 className="text-lg font-semibold m-0">Статистика</h1>
           <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
-            Статистика активности, тепловая карта 7×24, участники, объём медиа и частые слова
+            Сообщения, вложения и активность по выбранному диалогу или всему архиву
           </p>
         </div>
 
@@ -132,14 +132,14 @@ export const AnalyticsView: React.FC = () => {
               </div>
             </div>
             <div className="mono-card p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">Занято на диске</div>
+              <div className="text-[11px] text-[var(--text-muted)]">На диске</div>
               <div className="font-mono-num text-xl font-semibold mt-1">
                 {formatBytes(data.totalSizeBytes)}
               </div>
               <div className="text-[10px] text-[var(--text-muted)] mt-1">локальный архив</div>
             </div>
             <div className="mono-card p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">Голосовые (ГС)</div>
+              <div className="text-[11px] text-[var(--text-muted)]">Голосовые</div>
               <div className="font-mono-num text-xl font-semibold mt-1">
                 {data.voiceStats.totalCount}
               </div>
@@ -148,7 +148,7 @@ export const AnalyticsView: React.FC = () => {
               </div>
             </div>
             <div className="mono-card p-3.5">
-              <div className="text-[11px] text-[var(--text-muted)]">Расшифровано ГС</div>
+              <div className="text-[11px] text-[var(--text-muted)]">С расшифровкой</div>
               <div className="font-mono-num text-xl font-semibold mt-1">{voicePct}%</div>
               <div className="font-mono-num text-[10px] text-[var(--text-muted)] mt-1">
                 {data.voiceStats.transcribedCount} из {data.voiceStats.totalCount}
@@ -325,7 +325,7 @@ export const AnalyticsView: React.FC = () => {
           <div className="grid grid-cols-12 gap-4">
             <div className="col-span-7 mono-card p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold">Тепловая карта (7 × 24)</span>
+                <span className="text-xs font-semibold">По дням недели и часам</span>
                 <span className="font-mono-num text-[10px] text-[var(--text-muted)]">UTC</span>
               </div>
               <div className="space-y-1">

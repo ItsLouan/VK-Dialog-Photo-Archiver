@@ -24,6 +24,9 @@ env/
 .env
 .env.*
 config.json
+ROADMAP.md
+roadmap.md
+.agents/
 download_*/
 *.db
 *.db-wal

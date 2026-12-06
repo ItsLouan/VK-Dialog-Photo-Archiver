@@ -11,10 +11,12 @@ import type {
 } from "../types/archive";
 import {
   archiveMediaUrl,
+  downloadStatusLabel,
   formatBytes,
   formatError,
   formatTimestamp,
   mediaTypeLabel,
+  peerTypeLabel,
 } from "../utils/format";
 
 export const ExplorerView: React.FC = () => {
@@ -166,7 +168,7 @@ export const ExplorerView: React.FC = () => {
               if (!e.target.value.trim()) setSearchHits(null);
             }}
             onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-            placeholder="Полнотекстовый поиск FTS5 по сообщениям и расшифровкам ГС..."
+            placeholder="Поиск по сообщениям и голосовым..."
             className="mono-input w-full pl-8 pr-8 py-1.5 text-xs"
           />
           {searchText && (
@@ -188,9 +190,9 @@ export const ExplorerView: React.FC = () => {
           onChange={(e) => setSearchScope(e.target.value as "all" | "message" | "transcript")}
           className="mono-input px-2.5 py-1.5 text-xs"
         >
-          <option value="all">Везде (текст + ГС)</option>
-          <option value="message">Только текст</option>
-          <option value="transcript">Только расшифровки ГС</option>
+          <option value="all">Везде</option>
+          <option value="message">Сообщения</option>
+          <option value="transcript">Расшифровки ГС</option>
         </select>
 
         <select
@@ -267,7 +269,7 @@ export const ExplorerView: React.FC = () => {
                 >
                   <div className="text-xs font-medium truncate">{p.title}</div>
                   <div className="flex items-center justify-between font-mono-num text-[10px] text-[var(--text-muted)] mt-1">
-                    <span>{p.peerType}</span>
+                    <span>{peerTypeLabel(p.peerType)}</span>
                     <span>{p.messageCount} сообщ.</span>
                   </div>
                 </button>
@@ -283,7 +285,7 @@ export const ExplorerView: React.FC = () => {
               <div className="text-xs font-semibold">
                 {activePeerObj.title}{" "}
                 <span className="font-mono-num text-[var(--text-muted)] font-normal">
-                  · peer_id {activePeerObj.peerId}
+                  · id {activePeerObj.peerId}
                 </span>
               </div>
               <button
@@ -292,7 +294,7 @@ export const ExplorerView: React.FC = () => {
                 className="mono-btn-secondary text-[11px] px-2.5 py-1 flex items-center gap-1"
               >
                 <FolderOpen className="w-3 h-3" />
-                <span>Папка медиа</span>
+                <span>Открыть папку</span>
               </button>
             </div>
           )}
@@ -371,13 +373,13 @@ export const ExplorerView: React.FC = () => {
                           <span className="font-semibold">
                             {m.senderName}
                             {m.isOutgoing && (
-                              <span className="ml-1.5 font-mono-num text-[10px] text-[var(--text-muted)] font-normal">
-                                [вы]
+                              <span className="ml-1.5 text-[10px] text-[var(--text-muted)] font-normal">
+                                Вы
                               </span>
                             )}
                           </span>
                           <span className="font-mono-num text-[var(--text-muted)]">
-                            {formatTimestamp(m.date)} · #{m.vkMessageId}
+                            {formatTimestamp(m.date)}
                           </span>
                         </div>
 
@@ -424,7 +426,7 @@ export const ExplorerView: React.FC = () => {
                                     />
                                     {isConvertedHeic && (
                                       <span className="absolute bottom-1 right-1 px-1.5 py-0.5 text-[9px] font-mono-num bg-black/80 text-white rounded">
-                                        HEIC→JPG
+                                        JPG
                                       </span>
                                     )}
                                   </button>
@@ -470,7 +472,7 @@ export const ExplorerView: React.FC = () => {
                                         <div className="font-mono-num text-[10px] text-[var(--text-muted)]">
                                           {mediaUrl
                                             ? `${att.ext?.toUpperCase() || "VIDEO"} · ${formatBytes(att.sizeBytes)}`
-                                            : att.downloadStatus}
+                                            : downloadStatusLabel(att.downloadStatus)}
                                         </div>
                                       </div>
                                     </div>
@@ -518,7 +520,9 @@ export const ExplorerView: React.FC = () => {
                                     <span className="truncate">{att.title || "Вложение"}</span>
                                   </span>
                                   <span className="font-mono-num text-[11px] text-[var(--text-muted)] shrink-0">
-                                    {att.sizeBytes ? formatBytes(att.sizeBytes) : att.downloadStatus}
+                                    {att.sizeBytes
+                                      ? formatBytes(att.sizeBytes)
+                                      : downloadStatusLabel(att.downloadStatus)}
                                   </span>
                                 </div>
                               );

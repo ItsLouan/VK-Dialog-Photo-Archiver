@@ -18,7 +18,14 @@ import type {
   SyncProgressEvent,
   VkConversationSummary,
 } from "../types/archive";
-import { formatBytes, formatError, formatEta, mediaTypeLabel } from "../utils/format";
+import {
+  formatBytes,
+  formatError,
+  formatEta,
+  mediaTypeLabel,
+  peerTypeLabel,
+  syncStateLabel,
+} from "../utils/format";
 
 interface SyncViewProps {
   auth: AuthStatusDto | null;
@@ -174,9 +181,9 @@ export const SyncView: React.FC<SyncViewProps> = ({
     <div className="flex-1 flex flex-col h-full overflow-hidden p-5 gap-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-semibold m-0">Архивация диалогов</h1>
+          <h1 className="text-lg font-semibold m-0">Загрузка диалогов</h1>
           <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
-            Инкрементальная синхронизация сообщений, медиафайлов и расшифровок голосовых
+            Сохранение переписок, вложений и голосовых сообщений на диск
           </p>
         </div>
 
@@ -239,7 +246,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                 value={manualPeerInput}
                 onChange={(e) => setManualPeerInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleAddManualPeer()}
-                placeholder="Добавить peer_id вручную (напр. 123456 или 2000000001)"
+                placeholder="ID пользователя, группы (-123) или беседы (2000000001)"
                 className="mono-input flex-1 px-2.5 py-1.5 text-xs font-mono-num"
               />
               <button
@@ -283,7 +290,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-medium truncate">{c.title}</span>
                         <span className="font-mono-num text-[10px] text-[var(--text-muted)] shrink-0">
-                          {c.peerType} · {c.peerId}
+                          {peerTypeLabel(c.peerType)} · id {c.peerId}
                         </span>
                       </div>
                       {c.lastMessagePreview && (
@@ -325,7 +332,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                   disabled={isRunning}
                   onChange={(e) => setFullRescan(e.target.checked)}
                 />
-                <span>Полный проход истории</span>
+                <span>Перекачать всю историю</span>
               </label>
             </div>
 
@@ -358,7 +365,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
                 className="mono-btn-primary flex-1 py-2 px-3 text-xs flex items-center justify-center gap-2"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Начать архивацию</span>
+                <span>Начать загрузку</span>
               </button>
 
               {progress.state === "running" && (
@@ -402,10 +409,10 @@ export const SyncView: React.FC<SyncViewProps> = ({
               <span className="font-medium truncate">
                 {progress.currentPeerTitle
                   ? `${progress.currentPeerTitle} (${progress.peerIndex}/${progress.peerTotal})`
-                  : "Статус: " + progress.state}
+                  : syncStateLabel(progress.state)}
               </span>
               <span className="font-mono-num text-[var(--text-secondary)]">
-                ETA: {formatEta(progress.etaSeconds)}
+                Осталось: {formatEta(progress.etaSeconds)}
               </span>
             </div>
 
@@ -442,7 +449,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
           <div className="mono-card flex-1 min-h-0 flex flex-col overflow-hidden">
             <div className="px-3 py-2 border-b border-[var(--border)] flex items-center justify-between">
               <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                Журнал событий ({logs.length})
+                Лог{logs.length > 0 ? ` (${logs.length})` : ""}
               </span>
               <button
                 type="button"
@@ -455,7 +462,7 @@ export const SyncView: React.FC<SyncViewProps> = ({
             {showLogs && (
               <div className="flex-1 overflow-y-auto p-2.5 font-mono-num text-[11px] space-y-1 text-[var(--text-secondary)]">
                 {logs.length === 0 ? (
-                  <div className="text-[var(--text-muted)]">Готов к архивации.</div>
+                  <div className="text-[var(--text-muted)]">Пока пусто.</div>
                 ) : (
                   logs.map((l, idx) => (
                     <div key={idx} className="leading-snug break-all">

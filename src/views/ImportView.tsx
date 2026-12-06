@@ -47,9 +47,9 @@ export const ImportView: React.FC = () => {
   return (
     <div className="flex-1 overflow-y-auto p-6 max-w-3xl space-y-5">
       <div>
-        <h1 className="text-lg font-semibold m-0">Импорт официального архива ВКонтакте (ZIP)</h1>
+        <h1 className="text-lg font-semibold m-0">Импорт архива ВКонтакте</h1>
         <p className="text-xs text-[var(--text-secondary)] m-0 mt-1">
-          Безопасная загрузка полной истории переписок без токенов и сторонних сервисов
+          Загрузка переписок из штатного ZIP-архива без входа в аккаунт
         </p>
       </div>
 
@@ -70,8 +70,8 @@ export const ImportView: React.FC = () => {
           </li>
         </ol>
         <p className="text-[11px] text-[var(--text-muted)] m-0">
-          Импорт выполняется локально с защитой от Zip-Slip; диалоги сразу индексируются в FTS5 для
-          поиска и анализатора.
+          Поддерживаются архивы в кодировках Windows-1251 и UTF-8. После импорта переписки сразу
+          появятся в разделах «Чаты» и «Статистика».
         </p>
 
         <div className="pt-2">
@@ -82,7 +82,7 @@ export const ImportView: React.FC = () => {
             className="mono-btn-primary px-4 py-2 text-xs flex items-center gap-2"
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>{importing ? "Импорт архива..." : "Выбрать Archive.zip и импортировать"}</span>
+            <span>{importing ? "Импорт архива..." : "Выбрать ZIP-файл"}</span>
           </button>
         </div>
       </div>

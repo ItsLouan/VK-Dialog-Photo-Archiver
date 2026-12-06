@@ -52,9 +52,9 @@ export const VoiceHubView: React.FC = () => {
     <div className="flex-1 flex flex-col h-full overflow-hidden p-5 gap-4">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-lg font-semibold m-0">Голосовые сообщения и расшифровки</h1>
+          <h1 className="text-lg font-semibold m-0">Голосовые сообщения</h1>
           <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
-            Воспроизведение скачанных ГС (1x–2x), поиск по тексту расшифровок и пакетная выгрузка
+            Прослушивание записей и выгрузка текстовых расшифровок
           </p>
         </div>
 
@@ -82,7 +82,7 @@ export const VoiceHubView: React.FC = () => {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && loadVoice()}
-            placeholder="Поиск по тексту расшифровки ГС..."
+            placeholder="Поиск по тексту расшифровки..."
             className="mono-input w-full pl-8 pr-3 py-1.5 text-xs"
           />
         </div>

@@ -277,10 +277,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   return (
     <div className="flex-1 overflow-y-auto p-6 max-w-3xl space-y-5">
       <div>
-        <h1 className="text-lg font-semibold m-0">Настройки и безопасность</h1>
+        <h1 className="text-lg font-semibold m-0">Настройки</h1>
         <p className="text-xs text-[var(--text-secondary)] m-0 mt-1">
-          Токены никогда не сохраняются в открытые файлы и хранятся только в Диспетчере учётных
-          данных Windows
+          Аккаунт, папка хранения, оформление и обновления
         </p>
       </div>
 
@@ -291,7 +290,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider">
             <ShieldCheck className="w-4 h-4" />
-            <span>Авторизация ВКонтакте</span>
+            <span>Аккаунт ВКонтакте</span>
           </div>
           {auth?.authenticated && (
             <div className="flex items-center gap-2">
@@ -322,9 +321,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="font-medium">{auth.fullName || `id${auth.userId}`}</div>
-                <div className="font-mono-num text-[11px] text-[var(--text-muted)]">
-                  Отпечаток: {auth.tokenFingerprint} · Keyring:{" "}
-                  {auth.persistedInKeychain ? "да" : "только в RAM"}
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  {auth.persistedInKeychain
+                    ? "Токен сохранён в Windows"
+                    : "Токен действует до закрытия программы"}
                 </div>
               </div>
               <div className="flex items-center gap-1.5 font-mono-num text-[10px]">
@@ -355,7 +355,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="mono-elevated p-3.5 space-y-2.5 text-xs text-[var(--text-secondary)]">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="font-semibold text-[var(--text-primary)]">
-              Как получить токен для входа
+              Вход по токену
             </div>
             <button
               type="button"
@@ -433,7 +433,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               checked={rememberToken}
               onChange={(e) => setRememberToken(e.target.checked)}
             />
-            <span>Сохранять токен в защищённом системном хранилище (Windows Credential Manager)</span>
+            <span>Запомнить вход на этом компьютере</span>
           </label>
           {awaitingToken && (
             <div className="text-[11px] text-[var(--text-muted)]">
@@ -447,7 +447,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
               <Plug className="w-3.5 h-3.5" />
-              <span>Быстрая передача через расширение браузера (127.0.0.1)</span>
+              <span>Передача токена через расширение браузера</span>
             </span>
             {bridgeSession ? (
               <button
@@ -490,7 +490,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Archive Storage */}
       <div className="mono-card p-5 space-y-3">
-        <div className="text-xs font-semibold uppercase tracking-wider">Расположение архива</div>
+        <div className="text-xs font-semibold uppercase tracking-wider">Папка архива</div>
         <div className="flex items-center gap-2">
           <input
             type="text"
@@ -520,7 +520,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="mono-card p-5 space-y-3">
         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider">
           <Palette className="w-4 h-4" />
-          <span>Тема оформления</span>
+          <span>Оформление</span>
         </div>
         <div className="grid grid-cols-2 gap-2">
           {THEME_PRESETS.map((preset) => {
@@ -555,7 +555,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Engine Limits & HEIC */}
       <div className="mono-card p-5 space-y-4">
         <div className="text-xs font-semibold uppercase tracking-wider">
-          Обработка медиа и производительность
+          Загрузка и файлы
         </div>
         <div className="grid grid-cols-2 gap-4 text-xs">
           <div className="space-y-1">
@@ -593,7 +593,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               checked={settings.convertHeicToJpg}
               onChange={(e) => handleUpdateLimits({ convertHeicToJpg: e.target.checked })}
             />
-            <span>Конвертировать HEIC-фотографии из документов в JPG после скачивания</span>
+            <span>Конвертировать фото HEIC в JPG</span>
           </label>
           {settings.convertHeicToJpg && (
             <label className="flex items-center gap-2 text-xs text-[var(--text-muted)] cursor-pointer pl-5">
@@ -602,7 +602,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 checked={settings.keepOriginalHeic}
                 onChange={(e) => handleUpdateLimits({ keepOriginalHeic: e.target.checked })}
               />
-              <span>Сохранять исходный .heic файл рядом с .jpg</span>
+              <span>Оставлять исходный файл .heic</span>
             </label>
           )}
         </div>
@@ -613,7 +613,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider">
             <Download className="w-4 h-4" />
-            <span>Обновления приложения</span>
+            <span>Обновления</span>
           </div>
           <button
             type="button"
@@ -704,7 +704,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="mono-card p-5 space-y-3">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="text-xs font-semibold uppercase tracking-wider">
-            О приложении и использовании
+            О программе
           </div>
           <button
             type="button"
@@ -714,24 +714,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="mono-btn-secondary px-2.5 py-1 text-[11px] flex items-center gap-1.5"
           >
             <ExternalLink className="w-3 h-3" />
-            <span>Открыть GitHub</span>
+            <span>GitHub</span>
           </button>
         </div>
         <div className="text-xs text-[var(--text-secondary)] space-y-1.5 leading-relaxed">
           <p className="m-0">
             <strong className="text-[var(--text-primary)]">VK Local Archiver v{pkg.version}</strong>{" "}
-            — разработчик{" "}
-            <strong className="text-[var(--text-primary)]">ItsLouan</strong>.
-          </p>
-          <p className="m-0 text-[11px]">
-            Свободное ПО с открытым исходным кодом под лицензией{" "}
-            <strong className="text-[var(--text-primary)]">MIT</strong>: разрешено бесплатное
-            личное использование, изучение, модификация и распространение с сохранением указания
-            автора.
+            · Автор: <strong className="text-[var(--text-primary)]">ItsLouan</strong>
           </p>
           <p className="m-0 text-[11px] text-[var(--text-muted)]">
-            Приложение работает полностью локально на вашем устройстве: переписки, медиафайлы и
-            токен не передаются на сторонние серверы.
+            Распространяется бесплатно под лицензией{" "}
+            <strong className="text-[var(--text-primary)]">MIT</strong>. Все скачанные переписки и
+            файлы хранятся только на вашем компьютере.
           </p>
         </div>
       </div>

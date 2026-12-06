@@ -22,10 +22,10 @@ interface LayoutProps {
 }
 
 const NAV_ITEMS: { id: AppView; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: "sync", label: "Архивация", icon: DownloadCloud },
-  { id: "explorer", label: "Поиск и чаты", icon: FolderSearch },
+  { id: "sync", label: "Загрузка", icon: DownloadCloud },
+  { id: "explorer", label: "Чаты", icon: FolderSearch },
   { id: "voice", label: "Голосовые", icon: AudioLines },
-  { id: "analytics", label: "Анализатор", icon: BarChart3 },
+  { id: "analytics", label: "Статистика", icon: BarChart3 },
   { id: "import", label: "Импорт ZIP", icon: FileArchive },
   { id: "settings", label: "Настройки", icon: Settings },
 ];
@@ -51,7 +51,7 @@ export const Layout: React.FC<LayoutProps> = ({
               </span>
             </div>
             <p className="text-[11px] text-[var(--text-muted)] mt-1 m-0">
-              Локальный архив и аналитика
+              Архив переписок ВКонтакте
             </p>
           </div>
 
@@ -96,7 +96,7 @@ export const Layout: React.FC<LayoutProps> = ({
           >
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-medium truncate">
-                {auth?.authenticated ? auth.fullName || `id${auth.userId}` : "Автономный режим"}
+                {auth?.authenticated ? auth.fullName || `id${auth.userId}` : "Вход не выполнен"}
               </span>
               <span
                 className={`w-2 h-2 rounded-full border ${
@@ -106,10 +106,12 @@ export const Layout: React.FC<LayoutProps> = ({
                 }`}
               />
             </div>
-            <div className="font-mono-num text-[10px] text-[var(--text-muted)] mt-0.5 truncate">
+            <div className="text-[10px] text-[var(--text-muted)] mt-0.5 truncate">
               {auth?.authenticated
-                ? auth.tokenFingerprint || "Сессия активна"
-                : "Войти в настройках"}
+                ? auth.screenName
+                  ? `@${auth.screenName}`
+                  : "Аккаунт подключён"
+                : "Настроить доступ"}
             </div>
           </button>
 
@@ -137,7 +139,7 @@ export const Layout: React.FC<LayoutProps> = ({
               }
               className="hover:text-[var(--text-primary)] transition-colors cursor-pointer bg-transparent border-0 p-0 text-[10px] text-[var(--text-muted)]"
             >
-              by ItsLouan
+              ItsLouan
             </button>
             <span className="font-mono-num">MIT</span>
           </div>
