@@ -139,9 +139,7 @@ export const Layout: React.FC<LayoutProps> = ({
             <button
               type="button"
               onClick={() =>
-                api
-                  .openExternalUrl("https://github.com/ItsLouan/VK-Dialog-Photo-Archiver")
-                  .catch(() => {})
+                api.openExternalUrl("https://github.com/ItsLouan/VK-Archive").catch(() => {})
               }
               className="hover:text-[var(--text-primary)] transition-colors cursor-pointer bg-transparent border-0 p-0 text-[10px] text-[var(--text-muted)]"
             >

@@ -13,7 +13,7 @@ use std::time::Duration;
 use url::Url;
 
 const GITHUB_LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/ItsLouan/VK-Dialog-Photo-Archiver/releases/latest";
+    "https://api.github.com/repos/ItsLouan/VK-Archive/releases/latest";
 const MAX_SHA256SUMS_BYTES: usize = 1024 * 1024;
 const MAX_UPDATE_BINARY_BYTES: u64 = 250 * 1024 * 1024;
 
@@ -120,9 +120,10 @@ pub fn is_allowed_release_url(raw: &str) -> bool {
         return false;
     };
     host == "github.com"
-        && url
-            .path()
-            .starts_with("/ItsLouan/VK-Dialog-Photo-Archiver/releases/")
+        && (url.path().starts_with("/ItsLouan/VK-Archive/releases/")
+            || url
+                .path()
+                .starts_with("/ItsLouan/VK-Dialog-Photo-Archiver/releases/"))
 }
 
 /// Validates redirect target URLs during GitHub Release asset download.
@@ -138,9 +139,12 @@ fn is_allowed_redirect_url(url: &Url) -> bool {
         return false;
     };
     match host.as_str() {
-        "github.com" => url
-            .path()
-            .starts_with("/ItsLouan/VK-Dialog-Photo-Archiver/releases/"),
+        "github.com" => {
+            url.path().starts_with("/ItsLouan/VK-Archive/releases/")
+                || url
+                    .path()
+                    .starts_with("/ItsLouan/VK-Dialog-Photo-Archiver/releases/")
+        }
         "objects.githubusercontent.com" | "release-assets.githubusercontent.com" => true,
         _ => false,
     }
@@ -345,7 +349,7 @@ pub async fn check_for_updates(current_version: &str) -> Result<UpdateInfoDto, A
     let release_url = if is_allowed_release_url(&release.html_url) {
         release.html_url
     } else {
-        "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases".to_string()
+        "https://github.com/ItsLouan/VK-Archive/releases".to_string()
     };
 
     Ok(UpdateInfoDto {
@@ -590,7 +594,7 @@ mod tests {
 
     #[test]
     fn selects_cross_platform_release_assets() {
-        let base = "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases/download/v3.0.0";
+        let base = "https://github.com/ItsLouan/VK-Archive/releases/download/v3.0.2";
         let assets = vec![
             GithubAsset {
                 name: "VK-Archive_3.0.0_x64-setup.exe".into(),
@@ -643,7 +647,7 @@ mod tests {
     #[test]
     fn validates_initial_and_redirect_release_urls() {
         assert!(is_allowed_release_url(
-            "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases/download/v3.0.0/VK-Archive_3.0.0_x64-setup.exe"
+            "https://github.com/ItsLouan/VK-Archive/releases/download/v3.0.2/VK-Archive_3.0.2_x64-setup.exe"
         ));
         // Shared GitHub CDN domains are ONLY permitted as redirect targets, never as initial IPC URLs
         assert!(!is_allowed_release_url(
@@ -656,10 +660,10 @@ mod tests {
             &Url::parse("https://release-assets.githubusercontent.com/github-production-release-asset/123").unwrap()
         ));
         assert!(!is_allowed_release_url(
-            "https://github.com:8443/ItsLouan/VK-Dialog-Photo-Archiver/releases/download/v3.0.0/file.exe"
+            "https://github.com:8443/ItsLouan/VK-Archive/releases/download/v3.0.2/file.exe"
         ));
         assert!(!is_allowed_release_url(
-            "http://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases/download/v3.0.0/file.exe"
+            "http://github.com/ItsLouan/VK-Archive/releases/download/v3.0.2/file.exe"
         ));
         assert!(!is_allowed_release_url(
             "https://github.com/OtherUser/OtherRepo/releases/download/v1.0/file.exe"

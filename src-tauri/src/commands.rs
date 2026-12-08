@@ -429,6 +429,10 @@ pub(crate) fn is_allowed_external_url(raw: &str) -> bool {
         trimmed,
         "https://vkhost.github.io/"
             | "https://vkhost.github.io"
+            | "https://github.com/ItsLouan/VK-Archive"
+            | "https://github.com/ItsLouan/VK-Archive/releases"
+            | "https://github.com/ItsLouan/VK-Archive/releases/latest"
+            | "https://github.com/ItsLouan/VK-Archive/blob/main/LICENSE"
             | "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver"
             | "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases"
             | "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases/latest"
@@ -523,9 +527,7 @@ mod tests {
     fn allows_only_whitelisted_https_urls() {
         assert!(is_allowed_external_url("https://vkhost.github.io/"));
         assert!(is_allowed_external_url("https://vkhost.github.io"));
-        assert!(is_allowed_external_url(
-            "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver"
-        ));
+        assert!(is_allowed_external_url("https://github.com/ItsLouan/VK-Archive"));
         assert!(is_allowed_external_url("https://pay.cloudtips.ru/p/191a048d"));
         assert!(!is_allowed_external_url("http://vkhost.github.io/"));
         assert!(!is_allowed_external_url("file:///C:/Windows/cmd.exe"));

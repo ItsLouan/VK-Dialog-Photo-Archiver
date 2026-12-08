@@ -698,7 +698,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  handleOpenExternal("https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases")
+                  handleOpenExternal("https://github.com/ItsLouan/VK-Archive/releases")
                 }
                 className="mono-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5"
               >
@@ -727,9 +727,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() =>
-                handleOpenExternal("https://github.com/ItsLouan/VK-Dialog-Photo-Archiver")
-              }
+              onClick={() => handleOpenExternal("https://github.com/ItsLouan/VK-Archive")}
               className="mono-btn-secondary px-2.5 py-1 text-[11px] flex items-center gap-1.5"
             >
               <ExternalLink className="w-3 h-3" />
