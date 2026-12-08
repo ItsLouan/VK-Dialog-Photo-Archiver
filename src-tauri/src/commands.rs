@@ -433,6 +433,7 @@ pub(crate) fn is_allowed_external_url(raw: &str) -> bool {
             | "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases"
             | "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases/latest"
             | "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/blob/main/LICENSE"
+            | "https://pay.cloudtips.ru/p/191a048d"
     )
 }
 
@@ -525,6 +526,7 @@ mod tests {
         assert!(is_allowed_external_url(
             "https://github.com/ItsLouan/VK-Dialog-Photo-Archiver"
         ));
+        assert!(is_allowed_external_url("https://pay.cloudtips.ru/p/191a048d"));
         assert!(!is_allowed_external_url("http://vkhost.github.io/"));
         assert!(!is_allowed_external_url("file:///C:/Windows/cmd.exe"));
         assert!(!is_allowed_external_url("https://evil.example/"));

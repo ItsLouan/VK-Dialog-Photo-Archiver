@@ -405,46 +405,54 @@ export const SyncView: React.FC<SyncViewProps> = ({
 
           {/* Progress Telemetry */}
           <div className="mono-card p-4 space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium truncate">
-                {progress.currentPeerTitle
-                  ? `${progress.currentPeerTitle} (${progress.peerIndex}/${progress.peerTotal})`
-                  : syncStateLabel(progress.state)}
-              </span>
-              <span className="font-mono-num text-[var(--text-secondary)]">
-                Осталось: {formatEta(progress.etaSeconds)}
-              </span>
-            </div>
-
-            <div className="w-full h-1.5 bg-[var(--bg)] border border-[var(--border)] rounded-full overflow-hidden">
-              <div
-                className="h-full bg-[var(--accent)] transition-all duration-200"
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-
-            <div className="grid grid-cols-4 gap-2 text-center">
-              <div className="mono-elevated p-2">
-                <div className="font-mono-num text-sm font-semibold">{progress.messagesSynced}</div>
-                <div className="text-[10px] text-[var(--text-muted)]">
-                  {progress.mode === "albums" ? "Фото" : "Сообщений"}
+            {progress.mode === "albums" ? (
+              <div className="text-xs text-[var(--text-secondary)]">
+                {isRunning
+                  ? "Сейчас выполняется загрузка фотоальбомов (см. раздел «Альбомы»)."
+                  : "Готово к загрузке диалогов."}
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium truncate">
+                    {progress.currentPeerTitle
+                      ? `${progress.currentPeerTitle} (${progress.peerIndex}/${progress.peerTotal})`
+                      : syncStateLabel(progress.state)}
+                  </span>
+                  <span className="font-mono-num text-[var(--text-secondary)]">
+                    Осталось: {formatEta(progress.etaSeconds)}
+                  </span>
                 </div>
-              </div>
-              <div className="mono-elevated p-2">
-                <div className="font-mono-num text-sm font-semibold">{progress.filesDownloaded}</div>
-                <div className="text-[10px] text-[var(--text-muted)]">Скачано</div>
-              </div>
-              <div className="mono-elevated p-2">
-                <div className="font-mono-num text-sm font-semibold">{progress.filesFailed}</div>
-                <div className="text-[10px] text-[var(--text-muted)]">Ошибок</div>
-              </div>
-              <div className="mono-elevated p-2">
-                <div className="font-mono-num text-sm font-semibold">
-                  {formatBytes(progress.bytesDownloaded)}
+
+                <div className="w-full h-1.5 bg-[var(--bg)] border border-[var(--border)] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[var(--accent)] transition-all duration-200"
+                    style={{ width: `${pct}%` }}
+                  />
                 </div>
-                <div className="text-[10px] text-[var(--text-muted)]">Объём</div>
-              </div>
-            </div>
+
+                <div className="grid grid-cols-4 gap-2 text-center">
+                  <div className="mono-elevated p-2">
+                    <div className="font-mono-num text-sm font-semibold">{progress.messagesSynced}</div>
+                    <div className="text-[10px] text-[var(--text-muted)]">Сообщений</div>
+                  </div>
+                  <div className="mono-elevated p-2">
+                    <div className="font-mono-num text-sm font-semibold">{progress.filesDownloaded}</div>
+                    <div className="text-[10px] text-[var(--text-muted)]">Скачано</div>
+                  </div>
+                  <div className="mono-elevated p-2">
+                    <div className="font-mono-num text-sm font-semibold">{progress.filesFailed}</div>
+                    <div className="text-[10px] text-[var(--text-muted)]">Ошибок</div>
+                  </div>
+                  <div className="mono-elevated p-2">
+                    <div className="font-mono-num text-sm font-semibold">
+                      {formatBytes(progress.bytesDownloaded)}
+                    </div>
+                    <div className="text-[10px] text-[var(--text-muted)]">Объём</div>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           {/* Live Sanitized Log */}

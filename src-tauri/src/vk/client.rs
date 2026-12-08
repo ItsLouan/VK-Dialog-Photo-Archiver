@@ -630,10 +630,12 @@ pub fn parse_owner_input(raw: &str) -> Result<ParsedOwnerInput, AppError> {
     }
 
     let lower = s.to_ascii_lowercase();
-    if let Some(num_str) = lower.strip_prefix("albums") {
-        if let Ok(id) = num_str.parse::<i64>() {
-            if id != 0 {
-                return Ok(ParsedOwnerInput::NumericId(id));
+    for prefix in ["albums", "photos"] {
+        if let Some(num_str) = lower.strip_prefix(prefix) {
+            if let Ok(id) = num_str.parse::<i64>() {
+                if id != 0 {
+                    return Ok(ParsedOwnerInput::NumericId(id));
+                }
             }
         }
     }
@@ -885,6 +887,10 @@ mod tests {
         );
         assert_eq!(
             parse_owner_input("https://vk.com/albums-777").unwrap(),
+            ParsedOwnerInput::NumericId(-777)
+        );
+        assert_eq!(
+            parse_owner_input("https://vk.com/photos-777").unwrap(),
             ParsedOwnerInput::NumericId(-777)
         );
         assert_eq!(

@@ -41,6 +41,7 @@ describe("App Monochrome UI", () => {
     expect(screen.getByText("Nord")).toBeTruthy();
     expect(screen.getByText(/^Обновления$/i)).toBeTruthy();
     expect(screen.getByText(/^О программе$/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Поддержать проект/i })).toBeTruthy();
     expect(screen.getAllByText(/ItsLouan/i).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Войти через VK ID/i)).toBeNull();
     expect(screen.getByText(/Конвертировать фото HEIC в JPG/i)).toBeTruthy();

@@ -1,6 +1,6 @@
 [package]
 name = "vk-archive"
-version = "3.0.0"
+version = "3.0.1"
 description = "Local archiver, offline viewer, and photo album downloader for VK"
 authors = ["ItsLouan"]
 edition = "2021"

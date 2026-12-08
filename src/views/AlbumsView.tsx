@@ -123,6 +123,8 @@ export const AlbumsView: React.FC<AlbumsViewProps> = ({
   );
 
   useEffect(() => {
+    setLightboxIdx(null);
+    setPhotos([]);
     if (tab !== "gallery" || !activeArchivedAlbum) return;
     let cancelled = false;
     setLoadingPhotos(true);

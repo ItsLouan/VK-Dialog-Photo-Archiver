@@ -10,6 +10,7 @@
 [![Downloads](https://img.shields.io/github/downloads/ItsLouan/VK-Dialog-Photo-Archiver/total?style=flat-square&label=%D1%81%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D1%8F&color=27272a)](https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases)
 [![Platforms](https://img.shields.io/badge/%D0%BF%D0%BB%D0%B0%D1%82%D1%84%D0%BE%D1%80%D0%BC%D1%8B-Windows%20%7C%20macOS%20%7C%20Linux-27272a?style=flat-square)](https://github.com/ItsLouan/VK-Dialog-Photo-Archiver/releases/latest)
 [![License](https://img.shields.io/github/license/ItsLouan/VK-Dialog-Photo-Archiver?style=flat-square&label=%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F&color=27272a)](LICENSE)
+[![Support](https://img.shields.io/badge/%D0%BF%D0%BE%D0%B4%D0%B4%D0%B5%D1%80%D0%B6%D0%B0%D1%82%D1%8C-CloudTips-27272a?style=flat-square)](https://pay.cloudtips.ru/p/191a048d)
 
 [Скачать](#скачать) · [Скриншоты](#скриншоты) · [Как начать](#как-начать) · [Возможности](#возможности) · [Для разработчиков](#подробнее-о-сборке-и-файлах)
 
@@ -27,10 +28,10 @@
 
 | Система | Файл | Описание |
 | --- | --- | --- |
-| **Windows 10/11 (x64)** | `VK-Archive_3.0.0_x64-setup.exe` | Установщик в `%LOCALAPPDATA%\VK Archive` без прав администратора, с ярлыком в «Пуске». |
-| **Windows 10/11 (Portable)** | `VK-Archive_3.0.0_x64-portable.exe` | Один исполняемый файл без установки. Настройки и архив хранит в `AppData`, рядом с `.exe` ничего не создаёт. |
-| **macOS (Apple Silicon)** | `VK-Archive_3.0.0_aarch64.dmg` | Образ `.dmg` для macOS 12+ (M1/M2/M3/M4). |
-| **Linux (x64)** | `VK-Archive_3.0.0_amd64.AppImage` / `.deb` | Универсальный `AppImage` или пакет `.deb` для Ubuntu / Debian. |
+| **Windows 10/11 (x64)** | `VK-Archive_3.0.1_x64-setup.exe` | Установщик в `%LOCALAPPDATA%\VK Archive` без прав администратора, с ярлыком в «Пуске». |
+| **Windows 10/11 (Portable)** | `VK-Archive_3.0.1_x64-portable.exe` | Один исполняемый файл без установки. Настройки и архив хранит в `AppData`, рядом с `.exe` ничего не создаёт. |
+| **macOS (Apple Silicon)** | `VK-Archive_3.0.1_aarch64.dmg` | Образ `.dmg` для macOS 12+ (M1/M2/M3/M4). |
+| **Linux (x64)** | `VK-Archive_3.0.1_amd64.AppImage` / `.deb` | Универсальный `AppImage` или пакет `.deb` для Ubuntu / Debian. |
 
 > [!NOTE]
 > При обновлении с `VK Local Archiver 2.x` все ранее скачанные чаты, вложения, настройки и сохранённый вход подхватываются автоматически.
@@ -101,10 +102,10 @@
 Сверьте хеш скачанного файла с `SHA256SUMS.txt` из релиза:
 ```powershell
 # Windows (PowerShell)
-Get-FileHash .\VK-Archive_3.0.0_x64-portable.exe -Algorithm SHA256
+Get-FileHash .\VK-Archive_3.0.1_x64-portable.exe -Algorithm SHA256
 
 # macOS / Linux
-shasum -a 256 VK-Archive_3.0.0_*
+shasum -a 256 VK-Archive_3.0.1_*
 ```
 
 ### Стек и сборка из исходников
@@ -130,4 +131,4 @@ npm run tauri build
 
 ---
 
-Автор — [ItsLouan](https://github.com/ItsLouan) · Лицензия [MIT](LICENSE) · [История изменений](CHANGELOG.md)
+Автор — [ItsLouan](https://github.com/ItsLouan) · [Поддержать проект](https://pay.cloudtips.ru/p/191a048d) · Лицензия [MIT](LICENSE) · [История изменений](CHANGELOG.md)

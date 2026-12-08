@@ -147,6 +147,15 @@ export const Layout: React.FC<LayoutProps> = ({
             >
               ItsLouan
             </button>
+            <button
+              type="button"
+              onClick={() =>
+                api.openExternalUrl("https://pay.cloudtips.ru/p/191a048d").catch(() => {})
+              }
+              className="hover:text-[var(--text-primary)] transition-colors cursor-pointer bg-transparent border-0 p-0 text-[10px] text-[var(--text-muted)]"
+            >
+              Поддержать
+            </button>
             <span className="font-mono-num">MIT</span>
           </div>
         </div>

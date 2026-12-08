@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  Heart,
   KeyRound,
   LogOut,
   Palette,
@@ -25,6 +26,14 @@ import type {
 } from "../types/archive";
 import { formatError } from "../utils/format";
 import { THEME_PRESETS, type ThemeId } from "../utils/themes";
+
+const INSTALL_KIND_LABELS: Record<string, string> = {
+  setup: "Установщик Windows",
+  portable: "Portable",
+  dmg: "Образ macOS",
+  appimage: "Linux AppImage",
+  deb: "Пакет Linux .deb",
+};
 
 interface SettingsViewProps {
   auth: AuthStatusDto | null;
@@ -646,7 +655,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="mono-elevated p-3.5 space-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold">
-                Новая версия v{updateInfo.latestVersion} ({updateInfo.installKind})
+                Новая версия v{updateInfo.latestVersion} (
+                {INSTALL_KIND_LABELS[updateInfo.installKind] ?? updateInfo.installKind})
               </span>
               <span className="font-mono-num text-[11px] text-[var(--text-muted)]">
                 {updateInfo.assetName ?? "GitHub Releases"}
@@ -706,16 +716,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div className="text-xs font-semibold uppercase tracking-wider">
             О программе
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              handleOpenExternal("https://github.com/ItsLouan/VK-Dialog-Photo-Archiver")
-            }
-            className="mono-btn-secondary px-2.5 py-1 text-[11px] flex items-center gap-1.5"
-          >
-            <ExternalLink className="w-3 h-3" />
-            <span>GitHub</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleOpenExternal("https://pay.cloudtips.ru/p/191a048d")}
+              className="mono-btn-primary px-2.5 py-1 text-[11px] flex items-center gap-1.5"
+            >
+              <Heart className="w-3 h-3" />
+              <span>Поддержать проект</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleOpenExternal("https://github.com/ItsLouan/VK-Dialog-Photo-Archiver")
+              }
+              className="mono-btn-secondary px-2.5 py-1 text-[11px] flex items-center gap-1.5"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>GitHub</span>
+            </button>
+          </div>
         </div>
         <div className="text-xs text-[var(--text-secondary)] space-y-1.5 leading-relaxed">
           <p className="m-0">
