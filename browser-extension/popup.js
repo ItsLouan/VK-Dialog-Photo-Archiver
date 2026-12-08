@@ -28,7 +28,7 @@ document.getElementById("sendBtn").addEventListener("click", async () => {
     });
 
     if (resp.ok) {
-      statusEl.textContent = "Готово! Токен передан в VK Local Archiver.";
+      statusEl.textContent = "Готово! Токен передан в VK Archive.";
     } else {
       statusEl.textContent = `Ошибка передачи (HTTP ${resp.status}). Проверьте код подключения.`;
     }

@@ -6,6 +6,7 @@ import {
   DownloadCloud,
   FileArchive,
   FolderSearch,
+  Images,
   Settings,
 } from "lucide-react";
 import type { AppView, AuthStatusDto, UpdateInfoDto } from "../types/archive";
@@ -17,12 +18,14 @@ interface LayoutProps {
   onNavigate: (v: AppView) => void;
   auth: AuthStatusDto | null;
   syncState: string;
+  syncMode?: string;
   updateInfo?: UpdateInfoDto | null;
   children: React.ReactNode;
 }
 
 const NAV_ITEMS: { id: AppView; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "sync", label: "Загрузка", icon: DownloadCloud },
+  { id: "albums", label: "Альбомы", icon: Images },
   { id: "explorer", label: "Чаты", icon: FolderSearch },
   { id: "voice", label: "Голосовые", icon: AudioLines },
   { id: "analytics", label: "Статистика", icon: BarChart3 },
@@ -35,6 +38,7 @@ export const Layout: React.FC<LayoutProps> = ({
   onNavigate,
   auth,
   syncState,
+  syncMode = "dialogs",
   updateInfo,
   children,
 }) => {
@@ -45,13 +49,13 @@ export const Layout: React.FC<LayoutProps> = ({
         <div>
           <div className="px-4 py-4 border-b border-[var(--border)]">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold tracking-tight">VK Local Archiver</span>
+              <span className="text-sm font-semibold tracking-tight">VK Archive</span>
               <span className="font-mono-num text-[10px] px-1.5 py-0.5 border border-[var(--border)] rounded text-[var(--text-secondary)]">
                 v{pkg.version}
               </span>
             </div>
             <p className="text-[11px] text-[var(--text-muted)] mt-1 m-0">
-              Архив переписок ВКонтакте
+              Диалоги и фотоальбомы ВКонтакте
             </p>
           </div>
 
@@ -74,13 +78,15 @@ export const Layout: React.FC<LayoutProps> = ({
                     <Icon className="w-4 h-4 shrink-0" />
                     <span>{item.label}</span>
                   </span>
-                  {item.id === "sync" && (syncState === "running" || syncState === "paused") && (
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        isActive ? "bg-[var(--accent-fg)]" : "bg-[var(--accent)]"
-                      }`}
-                    />
-                  )}
+                  {((item.id === "sync" && syncMode !== "albums") ||
+                    (item.id === "albums" && syncMode === "albums")) &&
+                    (syncState === "running" || syncState === "paused") && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isActive ? "bg-[var(--accent-fg)]" : "bg-[var(--accent)]"
+                        }`}
+                      />
+                    )}
                 </button>
               );
             })}

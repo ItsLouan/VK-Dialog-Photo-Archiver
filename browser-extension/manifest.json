@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "VK Local Archiver — Token Connector",
-  "version": "1.0.0",
-  "description": "Передаёт токен текущей сессии со страницы oauth.vk.com/blank.html в локальное приложение VK Local Archiver (127.0.0.1).",
+  "name": "VK Archive — Token Connector",
+  "version": "1.1.0",
+  "description": "Передаёт токен текущей сессии со страницы oauth.vk.com/blank.html в локальное приложение VK Archive (127.0.0.1).",
   "permissions": ["activeTab"],
   "host_permissions": ["http://127.0.0.1/*"],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Отправить токен в VK Local Archiver"
+    "default_title": "Отправить токен в VK Archive"
   }
 }

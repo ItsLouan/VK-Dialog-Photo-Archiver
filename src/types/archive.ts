@@ -43,7 +43,7 @@ export interface UpdateInfoDto {
   releaseUrl: string;
   releaseNotes: string;
   publishedAt: string | null;
-  installKind: "setup" | "portable";
+  installKind: "setup" | "portable" | "dmg" | "appimage" | "deb" | string;
   assetName: string | null;
   assetUrl: string | null;
   sha256sumsUrl: string | null;
@@ -54,7 +54,7 @@ export interface DownloadedUpdateDto {
   fileName: string;
   sha256: string;
   verified: boolean;
-  installKind: "setup" | "portable";
+  installKind: "setup" | "portable" | "dmg" | "appimage" | "deb" | string;
 }
 
 export interface AuthBridgeSessionDto {
@@ -213,6 +213,7 @@ export interface DialogAnalyticsDto {
 }
 
 export interface SyncProgressEvent {
+  mode?: "dialogs" | "albums" | string;
   state: "idle" | "running" | "paused" | "stopping" | "stopped" | "completed" | "error";
   currentPeerId: number | null;
   currentPeerTitle: string | null;
@@ -257,8 +258,80 @@ export interface ExportResult {
   itemsExported: number;
 }
 
+export interface VkRemoteAlbumDto {
+  ownerId: number;
+  albumId: number;
+  ownerName: string;
+  title: string;
+  description: string;
+  size: number;
+  coverUrl: string | null;
+  isSystem: boolean;
+}
+
+export interface VkAlbumsListResponse {
+  ownerId: number;
+  ownerName: string;
+  items: VkRemoteAlbumDto[];
+}
+
+export interface ArchivedAlbumDto {
+  ownerId: number;
+  albumId: number;
+  ownerName: string;
+  title: string;
+  description: string;
+  size: number;
+  downloadedCount: number;
+  coverUrl: string | null;
+  coverLocalPath: string | null;
+  lastSyncedAt: number | null;
+}
+
+export interface AlbumPhotoDto {
+  id: number;
+  ownerId: number;
+  albumId: number;
+  photoId: number;
+  date: number;
+  text: string;
+  width: number | null;
+  height: number | null;
+  url: string | null;
+  localPath: string | null;
+  sha256: string | null;
+  sizeBytes: number | null;
+  downloadStatus: string;
+}
+
+export interface DuplicateItemDto {
+  sourceKind: "dialog" | "album" | string;
+  itemId: number;
+  ownerOrPeerId: number;
+  containerTitle: string;
+  localPath: string;
+  sizeBytes: number;
+  date: number | null;
+}
+
+export interface DuplicateGroupDto {
+  sha256: string;
+  sizeBytes: number;
+  count: number;
+  wastedBytes: number;
+  items: DuplicateItemDto[];
+}
+
+export interface DuplicatesReportDto {
+  totalGroups: number;
+  totalDuplicateFiles: number;
+  totalWastedBytes: number;
+  groups: DuplicateGroupDto[];
+}
+
 export type AppView =
   | "sync"
+  | "albums"
   | "explorer"
   | "voice"
   | "analytics"

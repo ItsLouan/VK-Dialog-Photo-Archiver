@@ -12,6 +12,7 @@ import type {
   UpdateInfoDto,
 } from "./types/archive";
 import { applyThemeClass } from "./utils/themes";
+import { AlbumsView } from "./views/AlbumsView";
 import { AnalyticsView } from "./views/AnalyticsView";
 import { ExplorerView } from "./views/ExplorerView";
 import { ImportView } from "./views/ImportView";
@@ -40,6 +41,7 @@ const DEFAULT_SETTINGS: AppSettings = {
 };
 
 const INITIAL_PROGRESS: SyncProgressEvent = {
+  mode: "dialogs",
   state: "idle",
   currentPeerId: null,
   currentPeerTitle: null,
@@ -138,12 +140,21 @@ export const App: React.FC = () => {
       onNavigate={setView}
       auth={auth}
       syncState={progress.state}
+      syncMode={progress.mode}
       updateInfo={updateInfo}
     >
       {view === "sync" && (
         <SyncView
           auth={auth}
           settings={settings}
+          progress={progress}
+          logs={logs}
+          onGoSettings={() => setView("settings")}
+        />
+      )}
+      {view === "albums" && (
+        <AlbumsView
+          auth={auth}
           progress={progress}
           logs={logs}
           onGoSettings={() => setView("settings")}

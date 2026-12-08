@@ -1,13 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AlbumPhotoDto,
   AppSettings,
+  ArchivedAlbumDto,
   AuthBridgeSessionDto,
   AuthStatusDto,
   CaptchaPromptEvent,
   ConversationsPage,
   DialogAnalyticsDto,
   DownloadedUpdateDto,
+  DuplicatesReportDto,
   ExportResult,
   ImportProgressEvent,
   ImportSummary,
@@ -17,6 +20,7 @@ import type {
   SyncLogEvent,
   SyncProgressEvent,
   UpdateInfoDto,
+  VkAlbumsListResponse,
   VoiceMessageItemDto,
 } from "../types/archive";
 
@@ -29,8 +33,6 @@ export const api = {
   authLoginToken: (rawInput: string, remember: boolean) =>
     invoke<AuthStatusDto>("auth_login_token", { rawInput, remember }),
   authCheckPermissions: () => invoke<AuthStatusDto>("auth_check_permissions"),
-  authStartPkce: (clientId: string, scope: string, remember: boolean) =>
-    invoke<AuthStatusDto>("auth_start_pkce", { clientId, scope, remember }),
   authLogout: () => invoke<AuthStatusDto>("auth_logout"),
 
   settingsGet: () => invoke<AppSettings>("settings_get"),
@@ -43,12 +45,28 @@ export const api = {
     invoke<ConversationsPage>("vk_list_conversations", { offset, count }),
   vkResolvePeer: (peerId: number) =>
     invoke<PeerRecord>("vk_resolve_peer", { peerId }),
+  vkListPhotoAlbums: (ownerInput?: string | null) =>
+    invoke<VkAlbumsListResponse>("vk_list_photo_albums", {
+      ownerInput: ownerInput ?? null,
+    }),
 
   syncStart: (req: {
     peerIds: number[];
     enabledMediaTypes: string[];
     fullRescan: boolean;
   }) => invoke<void>("sync_start", { req }),
+  syncAlbumsStart: (req: {
+    ownerId: number;
+    ownerName: string;
+    albums: {
+      albumId: number;
+      title: string;
+      description: string;
+      size: number;
+      coverUrl: string | null;
+    }[];
+    fullRescan?: boolean;
+  }) => invoke<void>("sync_albums_start", { req }),
   syncPause: () => invoke<void>("sync_pause"),
   syncResume: () => invoke<void>("sync_resume"),
   syncStop: () => invoke<void>("sync_stop"),
@@ -57,6 +75,23 @@ export const api = {
     invoke<void>("sync_submit_captcha", { sid, key }),
 
   archiveListPeers: () => invoke<PeerRecord[]>("archive_list_peers"),
+  archiveListAlbums: () => invoke<ArchivedAlbumDto[]>("archive_list_albums"),
+  archiveGetAlbumPhotos: (
+    ownerId: number,
+    albumId: number,
+    limit: number,
+    offset: number
+  ) =>
+    invoke<AlbumPhotoDto[]>("archive_get_album_photos", {
+      ownerId,
+      albumId,
+      limit,
+      offset,
+    }),
+  archiveFindDuplicates: (limit?: number) =>
+    invoke<DuplicatesReportDto>("archive_find_duplicates", {
+      limit: limit ?? 200,
+    }),
   archiveGetMessages: (
     peerId: number,
     limit: number,

@@ -5,20 +5,13 @@ build/
 target/
 src-tauri/target/
 
-# Windows / Installer Binaries
+# Installer & Release Binaries
 *.exe
 *.msi
 *.nsis
-*.spec
-
-# Python (legacy/tooling)
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-.venv
-venv/
-env/
+*.dmg
+*.AppImage
+*.deb
 
 # Local Secrets, Configs & Archives (NEVER commit)
 .env

@@ -53,6 +53,47 @@ pub fn pick_best_photo(photo: &Value) -> (Option<String>, Option<i64>, Option<i6
     }
 }
 
+/// Selects the voice stream URL, preferring MP3 on WebKit platforms (macOS/Linux)
+/// where OGG Opus `<audio>` playback may be unsupported, and OGG on Windows.
+pub fn select_voice_stream(
+    link_ogg: Option<&str>,
+    link_mp3: Option<&str>,
+    prefer_mp3: bool,
+) -> (Option<String>, Option<String>, Option<String>) {
+    if prefer_mp3 {
+        if let Some(mp3) = link_mp3 {
+            return (
+                Some(mp3.to_string()),
+                Some("mp3".into()),
+                Some("audio/mpeg".into()),
+            );
+        }
+        if let Some(ogg) = link_ogg {
+            return (
+                Some(ogg.to_string()),
+                Some("ogg".into()),
+                Some("audio/ogg".into()),
+            );
+        }
+    } else {
+        if let Some(ogg) = link_ogg {
+            return (
+                Some(ogg.to_string()),
+                Some("ogg".into()),
+                Some("audio/ogg".into()),
+            );
+        }
+        if let Some(mp3) = link_mp3 {
+            return (
+                Some(mp3.to_string()),
+                Some("mp3".into()),
+                Some("audio/mpeg".into()),
+            );
+        }
+    }
+    (None, Some("ogg".into()), Some("audio/ogg".into()))
+}
+
 pub fn parse_message_value(peer_id: i64, msg: &Value, current_user_id: Option<i64>) -> Option<MessageInput> {
     let vk_message_id = msg.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
     let cmid = msg.get("conversation_message_id").and_then(|v| v.as_i64());
@@ -161,15 +202,16 @@ fn parse_single_attachment(att: &Value, fallback_date: Option<i64>) -> Option<At
             })
         }
         "audio_message" => {
-            let link_ogg = payload.get("link_ogg").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
-            let link_mp3 = payload.get("link_mp3").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
-            let (url, ext, mime) = if let Some(ogg) = link_ogg {
-                (Some(ogg.to_string()), Some("ogg".into()), Some("audio/ogg".into()))
-            } else if let Some(mp3) = link_mp3 {
-                (Some(mp3.to_string()), Some("mp3".into()), Some("audio/mpeg".into()))
-            } else {
-                (None, Some("ogg".into()), Some("audio/ogg".into()))
-            };
+            let link_ogg = payload
+                .get("link_ogg")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty());
+            let link_mp3 = payload
+                .get("link_mp3")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty());
+            let prefer_mp3 = cfg!(any(target_os = "macos", target_os = "linux"));
+            let (url, ext, mime) = select_voice_stream(link_ogg, link_mp3, prefer_mp3);
             let waveform_json = payload.get("waveform").map(|w| w.to_string());
             let transcript = payload
                 .get("transcript")
@@ -522,5 +564,29 @@ mod tests {
         assert_eq!(parsed.attachments[0].transcript.as_deref(), Some("Тестовая расшифровка"));
         assert_eq!(parsed.attachments[1].att_type, "photo");
         assert_eq!(parsed.attachments[1].vk_media_id, Some(555));
+    }
+
+    #[test]
+    fn selects_voice_stream_per_platform_preference() {
+        let (url_win, ext_win, _) = select_voice_stream(
+            Some("https://psv4.userapi.com/v.ogg"),
+            Some("https://psv4.userapi.com/v.mp3"),
+            false,
+        );
+        assert_eq!(url_win.as_deref(), Some("https://psv4.userapi.com/v.ogg"));
+        assert_eq!(ext_win.as_deref(), Some("ogg"));
+
+        let (url_webkit, ext_webkit, _) = select_voice_stream(
+            Some("https://psv4.userapi.com/v.ogg"),
+            Some("https://psv4.userapi.com/v.mp3"),
+            true,
+        );
+        assert_eq!(url_webkit.as_deref(), Some("https://psv4.userapi.com/v.mp3"));
+        assert_eq!(ext_webkit.as_deref(), Some("mp3"));
+
+        let (url_fallback, ext_fallback, _) =
+            select_voice_stream(Some("https://psv4.userapi.com/v.ogg"), None, true);
+        assert_eq!(url_fallback.as_deref(), Some("https://psv4.userapi.com/v.ogg"));
+        assert_eq!(ext_fallback.as_deref(), Some("ogg"));
     }
 }

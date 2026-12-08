@@ -4,84 +4,179 @@ on:
   push:
     tags:
       - "v*.*.*"
-  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.check_release.outputs.skip }}
     steps:
       - name: Check existing release assets
         id: check_release
-        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GH_REF_NAME: ${{ github.ref_name }}
         run: |
-          $skip = "false"
-          try {
-            $headers = @{
-              Authorization = "Bearer $env:GH_TOKEN"
-              Accept        = "application/vnd.github+json"
-            }
-            $uri = "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ github.ref_name }}"
-            $rel = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get -ErrorAction Stop
-            if ($rel -and $rel.assets -and $rel.assets.Count -gt 0) {
-              $skip = "true"
-            }
-          } catch {
-            $skip = "false"
-          }
-          "skip=$skip" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          $global:LASTEXITCODE = 0
+          skip="false"
+          encoded_tag=$(jq -rn --arg v "$GH_REF_NAME" '$v|@uri')
+          if resp=$(curl -fsSL \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GH_REPO}/releases/tags/${encoded_tag}" 2>/dev/null); then
+            count=$(printf '%s' "$resp" | jq '.assets | length')
+            if [ "${count:-0}" -gt 0 ]; then
+              skip="true"
+            fi
+          fi
+          echo "skip=${skip}" >> "$GITHUB_OUTPUT"
 
+  build-windows:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: windows-latest
+    steps:
       - uses: actions/checkout@v4
-        if: steps.check_release.outputs.skip != 'true'
       - uses: actions/setup-node@v4
-        if: steps.check_release.outputs.skip != 'true'
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.check_release.outputs.skip != 'true'
       - uses: Swatinem/rust-cache@v2
-        if: steps.check_release.outputs.skip != 'true'
         with:
           workspaces: src-tauri
 
       - name: Install dependencies
-        if: steps.check_release.outputs.skip != 'true'
         run: npm ci
 
       - name: Build NSIS installer & portable binary
-        if: steps.check_release.outputs.skip != 'true'
         shell: pwsh
         env:
           RUSTFLAGS: "--remap-path-prefix=${{ env.USERPROFILE }}\\.cargo=/cargo --remap-path-prefix=${{ github.workspace }}=/src"
         run: |
-          npm run tauri build
+          npm run tauri build -- --bundles nsis
           npx tauri build --no-bundle
 
-      - name: Prepare release artifacts and SHA256SUMS
-        if: steps.check_release.outputs.skip != 'true'
+      - name: Stage Windows artifacts
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $ver = (Get-Content "src-tauri\tauri.conf.json" -Raw | ConvertFrom-Json).version
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
-          Copy-Item "src-tauri\target\release\bundle\nsis\VK Local Archiver_${tag}_x64-setup.exe" "dist-release\VK-Local-Archiver_${tag}_x64-setup.exe"
-          Copy-Item "src-tauri\target\release\vk-local-archiver.exe" "dist-release\VK-Local-Archiver_${tag}_x64-portable.exe"
-          $files = @("VK-Local-Archiver_${tag}_x64-portable.exe", "VK-Local-Archiver_${tag}_x64-setup.exe")
-          $sums = foreach ($f in $files) {
-            $h = (Get-FileHash (Join-Path "dist-release" $f) -Algorithm SHA256).Hash.ToLower()
-            "$h  $f"
-          }
-          $sums | Set-Content "dist-release\SHA256SUMS.txt" -Encoding UTF8
+          Copy-Item "src-tauri\target\release\bundle\nsis\VK Archive_${ver}_x64-setup.exe" "dist-release\VK-Archive_${ver}_x64-setup.exe"
+          Copy-Item "src-tauri\target\release\vk-archive.exe" "dist-release\VK-Archive_${ver}_x64-portable.exe"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist-release/*
+
+  build-macos:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build macOS DMG
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ env.HOME }}/.cargo=/cargo --remap-path-prefix=${{ github.workspace }}=/src"
+        run: npx tauri build --bundles dmg
+
+      - name: Stage macOS artifact
+        run: |
+          ver=$(jq -r '.version' src-tauri/tauri.conf.json)
+          mkdir -p dist-release
+          dmg_file=$(ls src-tauri/target/release/bundle/dmg/*.dmg | head -n 1)
+          cp "$dmg_file" "dist-release/VK-Archive_${ver}_aarch64.dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist-release/*
+
+  build-linux:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev xdg-utils file
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Linux deb & AppImage
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ env.HOME }}/.cargo=/cargo --remap-path-prefix=${{ github.workspace }}=/src"
+          NO_STRIP: "true"
+        run: npx tauri build --bundles deb,appimage
+
+      - name: Stage Linux artifacts
+        run: |
+          ver=$(jq -r '.version' src-tauri/tauri.conf.json)
+          mkdir -p dist-release
+          deb_file=$(ls src-tauri/target/release/bundle/deb/*.deb | head -n 1)
+          appimage_file=$(ls src-tauri/target/release/bundle/appimage/*.AppImage | head -n 1)
+          cp "$deb_file" "dist-release/VK-Archive_${ver}_amd64.deb"
+          cp "$appimage_file" "dist-release/VK-Archive_${ver}_amd64.AppImage"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist-release/*
+
+  publish:
+    needs: [prepare, build-windows, build-macos, build-linux]
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist-release
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist-release
+          sha256sum VK-Archive_* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Upload GitHub Release assets
-        if: steps.check_release.outputs.skip != 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist-release/*.exe
+            dist-release/VK-Archive_*
             dist-release/SHA256SUMS.txt

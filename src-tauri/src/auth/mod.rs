@@ -1,5 +1,4 @@
 pub mod bridge;
-pub mod pkce;
 
 use crate::error::AppError;
 use crate::vk::types::VkUserProfile;
@@ -11,7 +10,8 @@ use std::sync::{Arc, OnceLock};
 use tokio::sync::RwLock;
 use url::Url;
 
-const KEYRING_SERVICE: &str = "io.github.itslouan.vkarchiver";
+const KEYRING_SERVICE: &str = "io.github.itslouan.vkarchive";
+const LEGACY_KEYRING_SERVICE: &str = "io.github.itslouan.vkarchiver";
 const KEYRING_USER: &str = "vk_access_token";
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -219,23 +219,47 @@ fn keyring_entry() -> Result<Entry, AppError> {
     Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(|e| AppError::Keyring(e.to_string()))
 }
 
+fn legacy_keyring_entry() -> Result<Entry, AppError> {
+    Entry::new(LEGACY_KEYRING_SERVICE, KEYRING_USER).map_err(|e| AppError::Keyring(e.to_string()))
+}
+
 pub fn save_keychain_token(token: &str) -> Result<(), AppError> {
     let entry = keyring_entry()?;
     entry
         .set_password(token)
-        .map_err(|e| AppError::Keyring(e.to_string()))
+        .map_err(|e| AppError::Keyring(e.to_string()))?;
+    if let Ok(legacy) = legacy_keyring_entry() {
+        let _ = legacy.delete_credential();
+    }
+    Ok(())
 }
 
 pub fn read_keychain_token() -> Result<Option<String>, AppError> {
     let entry = keyring_entry()?;
     match entry.get_password() {
         Ok(pw) => Ok(Some(pw)),
-        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(keyring::Error::NoEntry) => {
+            let Ok(legacy) = legacy_keyring_entry() else {
+                return Ok(None);
+            };
+            match legacy.get_password() {
+                Ok(pw) => {
+                    // Migrate to v3 keyring service and clear legacy entry
+                    let _ = save_keychain_token(&pw);
+                    Ok(Some(pw))
+                }
+                Err(keyring::Error::NoEntry) => Ok(None),
+                Err(_) => Ok(None),
+            }
+        }
         Err(e) => Err(AppError::Keyring(e.to_string())),
     }
 }
 
 pub fn delete_keychain_token() -> Result<(), AppError> {
+    if let Ok(legacy) = legacy_keyring_entry() {
+        let _ = legacy.delete_credential();
+    }
     let entry = keyring_entry()?;
     match entry.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -244,7 +268,17 @@ pub fn delete_keychain_token() -> Result<(), AppError> {
 }
 
 pub fn has_keychain_token() -> bool {
-    matches!(read_keychain_token(), Ok(Some(_)))
+    if let Ok(entry) = keyring_entry() {
+        if entry.get_password().is_ok() {
+            return true;
+        }
+    }
+    if let Ok(legacy) = legacy_keyring_entry() {
+        if legacy.get_password().is_ok() {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

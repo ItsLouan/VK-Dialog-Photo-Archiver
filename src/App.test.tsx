@@ -4,11 +4,17 @@ import { describe, expect, it } from "vitest";
 import App from "./App";
 
 describe("App Monochrome UI", () => {
-  it("renders sidebar navigation, switches across all 6 views, and toggles theme", () => {
+  it("renders VK Archive sidebar navigation, switches across all 7 views, and toggles theme", () => {
     render(<App />);
 
-    expect(screen.getByText("VK Local Archiver")).toBeTruthy();
+    expect(screen.getByText("VK Archive")).toBeTruthy();
     expect(screen.getByText("Загрузка диалогов")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Альбомы$/i }));
+    expect(screen.getByRole("heading", { name: "Фотоальбомы" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Скачать из ВК/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Галерея/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Повторы файлов/i })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /^Чаты$/i }));
     expect(screen.getByPlaceholderText(/Поиск по сообщениям и голосовым/i)).toBeTruthy();

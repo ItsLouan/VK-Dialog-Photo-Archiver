@@ -1,17 +1,19 @@
 use crate::auth::AuthManager;
+use crate::db::albums::{AlbumPhotoInput, PendingAlbumPhoto};
 use crate::db::queries::{PendingDownloadItem, SyncCheckpoint};
 use crate::db::Database;
 use crate::error::{redact_sensitive, AppError};
 use crate::settings::AppSettings;
 use crate::sync::downloader::{
-    build_download_client, download_attachment_atomic, download_preview_image, validate_download_url,
+    build_download_client, download_album_cover_image, download_album_photo_atomic,
+    download_attachment_atomic, download_preview_image, validate_download_url,
 };
 use crate::sync::heic_conv::{convert_heic_to_jpg_atomic, is_heic_file};
 use crate::vk::client::{
     extract_users_from_extended, extract_video_download_target, extract_video_preview_url,
     VideoResolvedTarget, VkApiClient,
 };
-use crate::vk::parser::parse_message_value;
+use crate::vk::parser::{parse_message_value, pick_best_photo};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -29,6 +31,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncProgressEvent {
+    pub mode: String,
     pub state: String,
     pub current_peer_id: Option<i64>,
     pub current_peer_title: Option<String>,
@@ -46,6 +49,7 @@ pub struct SyncProgressEvent {
 impl SyncProgressEvent {
     fn idle() -> Self {
         Self {
+            mode: "dialogs".into(),
             state: "idle".into(),
             current_peer_id: None,
             current_peer_title: None,
@@ -82,6 +86,28 @@ pub struct CaptchaPromptEvent {
 pub struct StartSyncRequest {
     pub peer_ids: Vec<i64>,
     pub enabled_media_types: Vec<String>,
+    pub full_rescan: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumSyncTarget {
+    pub album_id: i64,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub size: i64,
+    pub cover_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartAlbumSyncRequest {
+    pub owner_id: i64,
+    pub owner_name: String,
+    pub albums: Vec<AlbumSyncTarget>,
+    #[serde(default)]
     pub full_rescan: bool,
 }
 
@@ -197,6 +223,7 @@ impl SyncEngine {
             {
                 let mut snap = self.last_snapshot.lock().await;
                 *snap = SyncProgressEvent::idle();
+                snap.mode = "dialogs".into();
                 snap.state = "running".into();
                 snap.peer_total = req.peer_ids.len();
                 let _ = app.emit("sync:progress", snap.clone());
@@ -245,6 +272,485 @@ impl SyncEngine {
             });
         }
         Ok(())
+    }
+
+    pub async fn start_albums(
+        &self,
+        app: AppHandle,
+        auth: AuthManager,
+        vk: VkApiClient,
+        db: Database,
+        settings: AppSettings,
+        req: StartAlbumSyncRequest,
+    ) -> Result<(), AppError> {
+        if req.albums.is_empty() {
+            return Err(AppError::Other("Выберите хотя бы один фотоальбом".into()));
+        }
+        let token = auth.get_token().await?;
+
+        {
+            let mut guard = self.inner.lock().await;
+            if guard.is_some() {
+                return Err(AppError::Other("Другая загрузка уже выполняется".into()));
+            }
+            let cancel = CancellationToken::new();
+            let (pause_tx, pause_rx) = watch::channel(false);
+            *guard = Some(RunningJob {
+                cancel: cancel.clone(),
+                pause_tx,
+            });
+
+            {
+                let mut snap = self.last_snapshot.lock().await;
+                *snap = SyncProgressEvent::idle();
+                snap.mode = "albums".into();
+                snap.state = "running".into();
+                snap.peer_total = req.albums.len();
+                let _ = app.emit("sync:progress", snap.clone());
+            }
+
+            let engine_ref = self.clone();
+            tokio::spawn(async move {
+                let res = engine_ref
+                    .run_albums_pipeline(
+                        &app,
+                        &vk,
+                        &db,
+                        &settings,
+                        &token,
+                        req,
+                        cancel.clone(),
+                        pause_rx,
+                    )
+                    .await;
+
+                let final_state = match &res {
+                    Ok(()) => {
+                        if cancel.is_cancelled() {
+                            "stopped"
+                        } else {
+                            "completed"
+                        }
+                    }
+                    Err(AppError::Cancelled) => {
+                        emit_log(&app, "info", "Загрузка альбомов остановлена пользователем.");
+                        "stopped"
+                    }
+                    Err(err) => {
+                        emit_log(&app, "error", &err.to_string());
+                        "error"
+                    }
+                };
+
+                let mut guard = engine_ref.inner.lock().await;
+                *guard = None;
+                let mut snap = engine_ref.last_snapshot.lock().await;
+                snap.state = final_state.into();
+                snap.eta_seconds = None;
+                let _ = app.emit("sync:progress", snap.clone());
+            });
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_albums_pipeline(
+        &self,
+        app: &AppHandle,
+        vk: &VkApiClient,
+        db: &Database,
+        settings: &AppSettings,
+        token: &str,
+        req: StartAlbumSyncRequest,
+        cancel: CancellationToken,
+        mut pause_rx: watch::Receiver<bool>,
+    ) -> Result<(), AppError> {
+        let download_client = build_download_client()?;
+        let max_bytes = settings.max_file_size_mb * 1024 * 1024;
+        let archive_root = settings.archive_root.clone();
+        let convert_heic = settings.convert_heic_to_jpg;
+        let keep_original_heic = settings.keep_original_heic;
+        std::fs::create_dir_all(&archive_root)?;
+
+        let photos_indexed = Arc::new(AtomicI64::new(0));
+        let files_queued = Arc::new(AtomicI64::new(0));
+        let files_downloaded = Arc::new(AtomicI64::new(0));
+        let files_skipped = Arc::new(AtomicI64::new(0));
+        let files_failed = Arc::new(AtomicI64::new(0));
+        let bytes_downloaded = Arc::new(AtomicU64::new(0));
+        let is_paused_atomic = Arc::new(AtomicBool::new(false));
+        let active_ms = Arc::new(AtomicU64::new(0));
+
+        let (tx, rx) = mpsc::channel::<PendingAlbumPhoto>(64);
+        let shared_rx = Arc::new(Mutex::new(rx));
+
+        let worker_count = settings.download_workers.clamp(1, 8);
+        let heic_sem = Arc::new(tokio::sync::Semaphore::new(2));
+        let mut worker_handles = Vec::with_capacity(worker_count);
+
+        for _ in 0..worker_count {
+            let rx_c = shared_rx.clone();
+            let client_c = download_client.clone();
+            let root_c = archive_root.clone();
+            let db_c = db.clone();
+            let app_c = app.clone();
+            let cancel_c = cancel.clone();
+            let mut pause_c = pause_rx.clone();
+            let dl_cnt = files_downloaded.clone();
+            let fail_cnt = files_failed.clone();
+            let bytes_cnt = bytes_downloaded.clone();
+            let heic_sem_c = heic_sem.clone();
+
+            worker_handles.push(tokio::spawn(async move {
+                loop {
+                    wait_while_paused(&mut pause_c, &cancel_c).await;
+                    if cancel_c.is_cancelled() {
+                        break;
+                    }
+
+                    let item_opt = {
+                        let mut guard = rx_c.lock().await;
+                        tokio::select! {
+                            _ = cancel_c.cancelled() => None,
+                            res = guard.recv() => res,
+                        }
+                    };
+                    let Some(item) = item_opt else {
+                        break;
+                    };
+
+                    match download_album_photo_atomic(&client_c, &root_c, &item, max_bytes, &cancel_c).await {
+                        Ok(outcome) => {
+                            let mut saved_rel = outcome.relative_path.clone();
+                            let mut saved_sha = outcome.sha256.clone();
+                            let mut saved_size = outcome.size_bytes;
+
+                            if convert_heic {
+                                let full_path = root_c.join(&outcome.relative_path);
+                                let hdr = read_header_16(&full_path);
+                                if is_heic_file(Some(&outcome.ext), None, &hdr) {
+                                    let date_opt = (item.date > 0).then_some(item.date);
+                                    if let Ok(_permit) = heic_sem_c.acquire().await {
+                                        if let Ok(Ok(conv)) = tokio::task::spawn_blocking(move || {
+                                            convert_heic_to_jpg_atomic(&full_path, date_opt, keep_original_heic)
+                                        })
+                                        .await
+                                        {
+                                            saved_rel = Path::new(&outcome.relative_path)
+                                                .with_extension("jpg")
+                                                .to_string_lossy()
+                                                .replace('\\', "/");
+                                            saved_sha = conv.sha256;
+                                            saved_size = conv.size_bytes;
+                                        }
+                                    }
+                                }
+                            }
+
+                            let _ = db_c.mark_album_photo_downloaded(
+                                item.id,
+                                &saved_rel,
+                                &saved_sha,
+                                saved_size,
+                            );
+                            dl_cnt.fetch_add(1, Ordering::Relaxed);
+                            bytes_cnt.fetch_add(saved_size.max(0) as u64, Ordering::Relaxed);
+                        }
+                        Err(AppError::Cancelled) => break,
+                        Err(err) => {
+                            let msg = redact_sensitive(&err.to_string());
+                            let _ = db_c.mark_album_photo_failed(item.id, &msg);
+                            fail_cnt.fetch_add(1, Ordering::Relaxed);
+                            emit_log(
+                                &app_c,
+                                "warn",
+                                &format!("Ошибка фото #{}: {msg}", item.photo_id),
+                            );
+                        }
+                    }
+                }
+            }));
+        }
+
+        let stop_ticker = CancellationToken::new();
+        let ticker_handle = {
+            let stop_t = stop_ticker.clone();
+            let cancel_t = cancel.clone();
+            let app_t = app.clone();
+            let snap_lock = self.last_snapshot.clone();
+            let msg_cnt = photos_indexed.clone();
+            let q_cnt = files_queued.clone();
+            let dl_cnt = files_downloaded.clone();
+            let skip_cnt = files_skipped.clone();
+            let fail_cnt = files_failed.clone();
+            let bytes_cnt = bytes_downloaded.clone();
+            let paused_flag = is_paused_atomic.clone();
+            let active_ms_c = active_ms.clone();
+
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_millis(250));
+                let mut last = Instant::now();
+                loop {
+                    tokio::select! {
+                        _ = stop_t.cancelled() => break,
+                        _ = cancel_t.cancelled() => break,
+                        _ = tick.tick() => {
+                            let now = Instant::now();
+                            let dt_ms = now.duration_since(last).as_millis() as u64;
+                            last = now;
+                            if !paused_flag.load(Ordering::Relaxed) {
+                                active_ms_c.fetch_add(dt_ms, Ordering::Relaxed);
+                            }
+
+                            let downloaded = dl_cnt.load(Ordering::Relaxed);
+                            let queued = q_cnt.load(Ordering::Relaxed);
+                            let failed = fail_cnt.load(Ordering::Relaxed);
+                            let active_secs = active_ms_c.load(Ordering::Relaxed) as f64 / 1000.0;
+                            let done_files = downloaded + failed;
+                            let remaining_files = (queued - done_files).max(0);
+                            let eta_seconds = if downloaded > 2 && remaining_files > 0 && active_secs > 1.0 {
+                                let rate = downloaded as f64 / active_secs;
+                                if rate > 0.01 {
+                                    Some((remaining_files as f64 / rate) as u64)
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            };
+
+                            let mut snap = snap_lock.lock().await;
+                            snap.messages_synced = msg_cnt.load(Ordering::Relaxed);
+                            snap.files_queued = queued;
+                            snap.files_downloaded = downloaded;
+                            snap.files_skipped = skip_cnt.load(Ordering::Relaxed);
+                            snap.files_failed = failed;
+                            snap.bytes_downloaded = bytes_cnt.load(Ordering::Relaxed);
+                            snap.eta_seconds = eta_seconds;
+                            let _ = app_t.emit("sync:progress", snap.clone());
+                        }
+                    }
+                }
+            })
+        };
+
+        let mut produce_err: Option<AppError> = None;
+        let mut queued_ids: HashSet<i64> = HashSet::new();
+
+        'albums_loop: for (idx, album) in req.albums.iter().enumerate() {
+            if cancel.is_cancelled() {
+                break;
+            }
+            {
+                let mut snap = self.last_snapshot.lock().await;
+                snap.current_peer_id = Some(album.album_id);
+                snap.current_peer_title = Some(album.title.clone());
+                snap.peer_index = idx + 1;
+                let _ = app.emit("sync:progress", snap.clone());
+            }
+
+            emit_log(
+                app,
+                "info",
+                &format!(
+                    "Альбом {}/{}: «{}» ({})",
+                    idx + 1,
+                    req.albums.len(),
+                    album.title,
+                    req.owner_name
+                ),
+            );
+
+            if let Err(e) = db.upsert_album(
+                req.owner_id,
+                album.album_id,
+                &req.owner_name,
+                &album.title,
+                &album.description,
+                album.size,
+                album.cover_url.as_deref(),
+            ) {
+                produce_err = Some(e);
+                break;
+            }
+
+            if let Some(cover_url) = album.cover_url.as_deref() {
+                if let Ok(cover_rel) = download_album_cover_image(
+                    &download_client,
+                    &archive_root,
+                    req.owner_id,
+                    album.album_id,
+                    cover_url,
+                    &cancel,
+                )
+                .await
+                {
+                    let _ = db.mark_album_cover(req.owner_id, album.album_id, &cover_rel);
+                }
+            }
+
+            let mut offset = 0i64;
+            let page_size = 200i64;
+            loop {
+                if *pause_rx.borrow() {
+                    is_paused_atomic.store(true, Ordering::Relaxed);
+                    wait_while_paused(&mut pause_rx, &cancel).await;
+                    is_paused_atomic.store(false, Ordering::Relaxed);
+                }
+                if cancel.is_cancelled() {
+                    break 'albums_loop;
+                }
+
+                let page = match self
+                    .get_album_photos_with_captcha(
+                        app,
+                        vk,
+                        token,
+                        req.owner_id,
+                        album.album_id,
+                        offset,
+                        page_size,
+                        &cancel,
+                    )
+                    .await
+                {
+                    Ok(p) => p,
+                    Err(e) => {
+                        produce_err = Some(e);
+                        break 'albums_loop;
+                    }
+                };
+
+                let total_count = page.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
+                let arr = page
+                    .get("items")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+
+                if arr.is_empty() {
+                    break;
+                }
+
+                let mut batch = Vec::with_capacity(arr.len());
+                for photo_val in &arr {
+                    let Some(photo_id) = photo_val.get("id").and_then(|v| v.as_i64()) else {
+                        continue;
+                    };
+                    let date = photo_val.get("date").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let text = photo_val
+                        .get("text")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let (url, width, height) = pick_best_photo(photo_val);
+                    batch.push(AlbumPhotoInput {
+                        owner_id: req.owner_id,
+                        album_id: album.album_id,
+                        photo_id,
+                        date,
+                        text,
+                        width,
+                        height,
+                        url,
+                    });
+                }
+
+                let batch_len = batch.len() as i64;
+                let batch_pending = match db.upsert_album_photos_batch(&batch, req.full_rescan) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        produce_err = Some(e);
+                        break 'albums_loop;
+                    }
+                };
+                photos_indexed.fetch_add(batch_len, Ordering::Relaxed);
+
+                let pending_count = batch_pending.len() as i64;
+                if batch_len > pending_count {
+                    files_skipped.fetch_add(batch_len - pending_count, Ordering::Relaxed);
+                }
+                for p in batch_pending {
+                    if queued_ids.insert(p.id) {
+                        files_queued.fetch_add(1, Ordering::Relaxed);
+                        if tx.send(p).await.is_err() {
+                            break 'albums_loop;
+                        }
+                    }
+                }
+
+                offset += arr.len() as i64;
+                if offset >= total_count || (arr.len() as i64) < page_size {
+                    break;
+                }
+            }
+
+            let _ = db.mark_album_synced(req.owner_id, album.album_id);
+        }
+
+        drop(tx);
+        for h in worker_handles {
+            let _ = h.await;
+        }
+        stop_ticker.cancel();
+        let _ = ticker_handle.await;
+
+        if let Some(err) = produce_err {
+            return Err(err);
+        }
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+
+        emit_log(
+            app,
+            "info",
+            &format!(
+                "Альбомы сохранены: скачано фото {}, пропущено {}, ошибок {}",
+                files_downloaded.load(Ordering::Relaxed),
+                files_skipped.load(Ordering::Relaxed),
+                files_failed.load(Ordering::Relaxed)
+            ),
+        );
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn get_album_photos_with_captcha(
+        &self,
+        app: &AppHandle,
+        vk: &VkApiClient,
+        token: &str,
+        owner_id: i64,
+        album_id: i64,
+        offset: i64,
+        count: i64,
+        cancel: &CancellationToken,
+    ) -> Result<Value, AppError> {
+        let mut captcha_ans: Option<(String, String)> = None;
+        for _ in 0..3 {
+            let cap_ref = captcha_ans.as_ref().map(|(s, k)| (s.as_str(), k.as_str()));
+            match vk
+                .get_album_photos_page_with_captcha(token, owner_id, album_id, offset, count, cap_ref)
+                .await
+            {
+                Ok(v) => return Ok(v),
+                Err(AppError::VkApi {
+                    code: 14,
+                    captcha_sid: Some(sid),
+                    captcha_img: Some(img),
+                    ..
+                }) => {
+                    if let Some(key) = self.prompt_captcha(app, sid.clone(), img, cancel).await? {
+                        captcha_ans = Some((sid, key));
+                    } else {
+                        return Err(AppError::Cancelled);
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(AppError::Other("Превышено число попыток ввода капчи".into()))
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -82,30 +82,85 @@ impl AppSettings {
     }
 }
 
+fn legacy_project_dirs() -> Option<ProjectDirs> {
+    ProjectDirs::from("io.github", "ItsLouan", "VKLocalArchiver")
+}
+
+fn primary_project_dirs() -> Option<ProjectDirs> {
+    ProjectDirs::from("io.github", "ItsLouan", "VKArchive")
+}
+
+pub fn resolve_default_archive_root(v3_archive: PathBuf, v2_archive: Option<PathBuf>) -> PathBuf {
+    if !v3_archive.join("archive.db").exists() {
+        if let Some(legacy) = v2_archive {
+            if legacy.join("archive.db").exists() {
+                return legacy;
+            }
+        }
+    }
+    v3_archive
+}
+
 pub fn default_archive_root() -> PathBuf {
-    if let Some(dirs) = ProjectDirs::from("io.github", "ItsLouan", "VKLocalArchiver") {
-        return dirs.data_local_dir().join("archive");
+    let legacy_archive = legacy_project_dirs().map(|d| d.data_local_dir().join("archive"));
+    if let Some(dirs) = primary_project_dirs() {
+        let v3_archive = dirs.data_local_dir().join("archive");
+        return resolve_default_archive_root(v3_archive, legacy_archive);
     }
     if let Some(user_dirs) = UserDirs::new() {
         if let Some(docs) = user_dirs.document_dir() {
-            return docs.join("VK Local Archiver");
+            return resolve_default_archive_root(
+                docs.join("VK Archive"),
+                Some(docs.join("VK Local Archiver")),
+            );
         }
-        return user_dirs.home_dir().join("VK Local Archiver");
+        return resolve_default_archive_root(
+            user_dirs.home_dir().join("VK Archive"),
+            Some(user_dirs.home_dir().join("VK Local Archiver")),
+        );
     }
-    PathBuf::from("VK Local Archiver")
+    PathBuf::from("VK Archive")
 }
 
 pub fn settings_file_path() -> Result<PathBuf, AppError> {
-    let dirs = ProjectDirs::from("io.github", "ItsLouan", "VKLocalArchiver")
+    let dirs = primary_project_dirs()
         .ok_or_else(|| AppError::Other("Unable to locate OS config directory".into()))?;
     Ok(dirs.config_dir().join("settings.json"))
 }
 
+fn legacy_settings_file_path() -> Option<PathBuf> {
+    legacy_project_dirs().map(|d| d.config_dir().join("settings.json"))
+}
+
+pub fn migrate_or_load_settings(
+    v3_cfg: &Path,
+    v2_cfg: Option<&Path>,
+    default_archive: PathBuf,
+) -> Result<AppSettings, AppError> {
+    if v3_cfg.exists() {
+        return load_settings_from_path(v3_cfg);
+    }
+    if let Some(legacy) = v2_cfg {
+        if legacy.exists() {
+            let loaded = load_settings_from_path(legacy)?;
+            let _ = save_settings_to_path(v3_cfg, &loaded);
+            return Ok(loaded);
+        }
+    }
+    Ok(AppSettings {
+        archive_root: default_archive,
+        ..AppSettings::default()
+    }
+    .normalized())
+}
+
 pub fn load_settings() -> AppSettings {
-    let Ok(path) = settings_file_path() else {
+    let Ok(v3_path) = settings_file_path() else {
         return AppSettings::default();
     };
-    load_settings_from_path(&path).unwrap_or_default()
+    let legacy_path = legacy_settings_file_path();
+    migrate_or_load_settings(&v3_path, legacy_path.as_deref(), default_archive_root())
+        .unwrap_or_default()
 }
 
 pub fn load_settings_from_path(path: &Path) -> Result<AppSettings, AppError> {
@@ -198,5 +253,45 @@ mod tests {
         assert!(loaded.convert_heic_to_jpg);
         assert!(loaded.keep_original_heic);
         assert!(loaded.auto_check_updates);
+    }
+
+    #[test]
+    fn seamlessly_migrates_v2_settings_and_preserves_legacy_archive_root() {
+        let dir = tempdir().unwrap();
+        let v2_archive = dir.path().join("v2_archive");
+        let v3_archive = dir.path().join("v3_archive");
+        fs::create_dir_all(&v2_archive).unwrap();
+        fs::write(v2_archive.join("archive.db"), b"sqlite").unwrap();
+
+        // 1. Default archive root preserves existing v2 archive.db without moving gigabytes
+        let resolved = resolve_default_archive_root(v3_archive.clone(), Some(v2_archive.clone()));
+        assert_eq!(resolved, v2_archive);
+
+        // 2. Legacy v2 settings.json is automatically migrated to v3 settings.json
+        let v2_cfg = dir.path().join("v2_config").join("settings.json");
+        let v3_cfg = dir.path().join("v3_config").join("settings.json");
+        let custom_archive = dir.path().join("custom_vk_data");
+        save_settings_to_path(
+            &v2_cfg,
+            &AppSettings {
+                archive_root: custom_archive.clone(),
+                download_workers: 6,
+                max_file_size_mb: 1024,
+                theme: "monokai-pink".into(),
+                remember_token: true,
+                enabled_media_types: vec!["photo".into()],
+                convert_heic_to_jpg: true,
+                keep_original_heic: true,
+                auto_check_updates: true,
+            },
+        )
+        .unwrap();
+
+        let migrated = migrate_or_load_settings(&v3_cfg, Some(&v2_cfg), v3_archive).unwrap();
+        assert_eq!(migrated.archive_root, custom_archive);
+        assert_eq!(migrated.download_workers, 6);
+        assert_eq!(migrated.theme, "monokai-pink");
+        assert!(migrated.remember_token);
+        assert!(v3_cfg.exists());
     }
 }

@@ -323,7 +323,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="font-medium">{auth.fullName || `id${auth.userId}`}</div>
                 <div className="text-[11px] text-[var(--text-muted)]">
                   {auth.persistedInKeychain
-                    ? "Токен сохранён в Windows"
+                    ? "Токен сохранён в системном хранилище"
                     : "Токен действует до закрытия программы"}
                 </div>
               </div>
@@ -679,9 +679,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>
-                    {downloadedUpdate.installKind === "setup"
+                    {["setup", "dmg", "deb"].includes(downloadedUpdate.installKind)
                       ? "Запустить установщик"
-                      : "Открыть папку Portable"}
+                      : "Открыть папку с файлом"}
                   </span>
                 </button>
               )}
@@ -719,7 +719,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
         <div className="text-xs text-[var(--text-secondary)] space-y-1.5 leading-relaxed">
           <p className="m-0">
-            <strong className="text-[var(--text-primary)]">VK Local Archiver v{pkg.version}</strong>{" "}
+            <strong className="text-[var(--text-primary)]">VK Archive v{pkg.version}</strong>{" "}
             · Автор: <strong className="text-[var(--text-primary)]">ItsLouan</strong>
           </p>
           <p className="m-0 text-[11px] text-[var(--text-muted)]">

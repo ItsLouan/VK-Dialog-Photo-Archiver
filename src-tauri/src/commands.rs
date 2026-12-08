@@ -1,6 +1,6 @@
 use crate::auth::bridge::{AuthBridgeManager, AuthBridgeSessionDto};
-use crate::auth::pkce::run_vk_id_pkce_flow;
 use crate::auth::{extract_token, AuthManager, AuthStatusDto};
+use crate::db::albums::{AlbumPhotoDto, ArchivedAlbumDto, DuplicatesReportDto};
 use crate::db::analytics::DialogAnalyticsDto;
 use crate::db::queries::{
     ExportResult, MessageDto, PeerRecord, SearchHitDto, SearchQuery, VoiceFilter,
@@ -10,13 +10,15 @@ use crate::db::Database;
 use crate::error::{AppError, SerializedError};
 use crate::importer::vk_zip::{import_vk_archive_zip, ImportSummary};
 use crate::settings::{save_settings, AppSettings};
-use crate::sync::engine::{StartSyncRequest, SyncEngine, SyncProgressEvent};
+use crate::sync::engine::{
+    StartAlbumSyncRequest, StartSyncRequest, SyncEngine, SyncProgressEvent,
+};
 use crate::updater::{
     check_for_updates, detect_install_kind, download_and_verify_update,
     validate_downloaded_update_path, DownloadedUpdateDto, UpdateInfoDto,
 };
 use crate::vk::client::VkApiClient;
-use crate::vk::types::ConversationsPage;
+use crate::vk::types::{ConversationsPage, VkAlbumsListResponse};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -111,38 +113,6 @@ pub async fn auth_check_permissions(
     let token = state.auth.get_token().await?;
     let caps = state.vk.check_messages_access(&token).await;
     Ok(state.auth.update_capabilities(caps).await)
-}
-
-#[tauri::command]
-pub async fn auth_start_pkce(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    client_id: String,
-    scope: String,
-    remember: bool,
-) -> Result<AuthStatusDto, SerializedError> {
-    let token = run_vk_id_pkce_flow(&client_id, &scope, |url| {
-        app.opener()
-            .open_url(url, None::<&str>)
-            .map_err(|e| AppError::Other(format!("Не удалось открыть браузер: {e}")))
-    })
-    .await?;
-
-    let profile = state.vk.get_current_user(&token).await.ok();
-    let caps = state.vk.check_messages_access(&token).await;
-    let status = state
-        .auth
-        .set_session(token, profile, remember, caps)
-        .await?;
-
-    let mut s = settings_snapshot(&state)?;
-    s.remember_token = remember;
-    let saved = save_settings(&s)?;
-    if let Ok(mut guard) = state.settings.write() {
-        *guard = saved;
-    }
-
-    Ok(status)
 }
 
 #[tauri::command]
@@ -243,6 +213,65 @@ pub async fn vk_resolve_peer(
     let db = db_snapshot(&state)?;
     db.upsert_peer(&peer)?;
     Ok(peer)
+}
+
+#[tauri::command]
+pub async fn vk_list_photo_albums(
+    state: State<'_, AppState>,
+    owner_input: Option<String>,
+) -> Result<VkAlbumsListResponse, SerializedError> {
+    let token = state.auth.get_token().await?;
+    state
+        .vk
+        .list_photo_albums(&token, owner_input.as_deref())
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn sync_albums_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: StartAlbumSyncRequest,
+) -> Result<(), SerializedError> {
+    let db = db_snapshot(&state)?;
+    let settings = settings_snapshot(&state)?;
+    state
+        .sync
+        .start_albums(app, state.auth.clone(), state.vk.clone(), db, settings, req)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn archive_list_albums(
+    state: State<'_, AppState>,
+) -> Result<Vec<ArchivedAlbumDto>, SerializedError> {
+    let db = db_snapshot(&state)?;
+    db.list_archived_albums().map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn archive_get_album_photos(
+    state: State<'_, AppState>,
+    owner_id: i64,
+    album_id: i64,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<AlbumPhotoDto>, SerializedError> {
+    let db = db_snapshot(&state)?;
+    db.get_album_photos(owner_id, album_id, limit, offset)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn archive_find_duplicates(
+    state: State<'_, AppState>,
+    limit: Option<i64>,
+) -> Result<DuplicatesReportDto, SerializedError> {
+    let db = db_snapshot(&state)?;
+    db.find_sha256_duplicates(limit.unwrap_or(200))
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -461,7 +490,17 @@ pub async fn update_launch_installer(
 ) -> Result<(), SerializedError> {
     let canon = validate_downloaded_update_path(&file_path)?;
     let kind = detect_install_kind();
-    if kind == "setup" {
+    let lower_name = canon
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let launch_directly = matches!(kind, "setup" | "dmg" | "deb")
+        && (lower_name.ends_with("-setup.exe")
+            || lower_name.ends_with(".dmg")
+            || lower_name.ends_with(".deb"));
+
+    if launch_directly {
         app.opener()
             .open_path(canon.to_string_lossy().as_ref(), None::<&str>)
             .map_err(|e| AppError::Other(format!("Не удалось запустить установщик: {e}")).into())

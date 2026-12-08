@@ -1,3 +1,4 @@
+use crate::db::albums::PendingAlbumPhoto;
 use crate::db::queries::PendingDownloadItem;
 use crate::error::{redact_sensitive, AppError};
 use reqwest::redirect::Policy;
@@ -75,7 +76,7 @@ pub fn build_download_client() -> Result<Client, AppError> {
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(90))
         .redirect(redirect_policy)
-        .user_agent("VKLocalArchiver/2.0")
+        .user_agent("VKArchive/3.0")
         .build()
         .map_err(|e| AppError::Network(e.to_string()))
 }
@@ -257,6 +258,12 @@ pub async fn download_preview_image(
     }
     if let Some(parent) = dest_path.parent() {
         fs::create_dir_all(parent)?;
+        let canon_parent = fs::canonicalize(parent)?;
+        if !canon_parent.starts_with(&canon_root) {
+            return Err(AppError::UnsafePath(
+                "Путь назначения превью выходит за пределы архива".into(),
+            ));
+        }
     }
     let mut resp = client.get(valid_url).send().await?;
     if !resp.status().is_success() {
@@ -287,6 +294,269 @@ pub async fn download_preview_image(
         return Err(err.into());
     }
     Ok(rel_path.to_string_lossy().replace('\\', "/"))
+}
+
+pub async fn download_album_cover_image(
+    client: &Client,
+    archive_root: &Path,
+    owner_id: i64,
+    album_id: i64,
+    cover_url: &str,
+    cancel: &CancellationToken,
+) -> Result<String, AppError> {
+    if cancel.is_cancelled() {
+        return Err(AppError::Cancelled);
+    }
+    let valid_url = validate_download_url(cover_url)?;
+    fs::create_dir_all(archive_root)?;
+    let canon_root = fs::canonicalize(archive_root)?;
+    let rel_path = PathBuf::from("albums")
+        .join(format!("owner_{owner_id}"))
+        .join(format!("album_{album_id}"))
+        .join("cover.jpg");
+    let dest_path = canon_root.join(&rel_path);
+    if dest_path.exists() && fs::metadata(&dest_path)?.len() > 0 {
+        return Ok(rel_path.to_string_lossy().replace('\\', "/"));
+    }
+    if let Some(parent) = dest_path.parent() {
+        fs::create_dir_all(parent)?;
+        let canon_parent = fs::canonicalize(parent)?;
+        if !canon_parent.starts_with(&canon_root) {
+            return Err(AppError::UnsafePath(
+                "Путь назначения обложки выходит за пределы архива".into(),
+            ));
+        }
+    }
+    let mut resp = client.get(valid_url).send().await?;
+    if !resp.status().is_success() {
+        return Err(AppError::Network(format!(
+            "HTTP {} для обложки альбома",
+            resp.status()
+        )));
+    }
+    if let Some(ct) = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    {
+        let mime = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        if !mime.starts_with("image/") && mime != "application/octet-stream" {
+            return Err(AppError::UnsafeUrl(format!(
+                "Неожиданный Content-Type для обложки: {mime}"
+            )));
+        }
+    }
+    const MAX_COVER_BYTES: usize = 10 * 1024 * 1024;
+    if let Some(cl) = resp.content_length() {
+        if cl == 0 || cl > MAX_COVER_BYTES as u64 {
+            return Err(AppError::Other("Недопустимый размер обложки".into()));
+        }
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        if bytes.len().saturating_add(chunk.len()) > MAX_COVER_BYTES {
+            return Err(AppError::Other("Слишком большой файл обложки".into()));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.is_empty() {
+        return Err(AppError::Other("Пустой файл обложки".into()));
+    }
+    let part_path = PathBuf::from(format!("{}.cover.{album_id}.part", dest_path.display()));
+    if let Err(err) = fs::write(&part_path, &bytes).and_then(|_| fs::rename(&part_path, &dest_path)) {
+        let _ = fs::remove_file(&part_path);
+        return Err(err.into());
+    }
+    Ok(rel_path.to_string_lossy().replace('\\', "/"))
+}
+
+pub async fn download_album_photo_atomic(
+    client: &Client,
+    archive_root: &Path,
+    item: &PendingAlbumPhoto,
+    max_file_size_bytes: u64,
+    cancel: &CancellationToken,
+) -> Result<DownloadOutcome, AppError> {
+    if cancel.is_cancelled() {
+        return Err(AppError::Cancelled);
+    }
+    let raw_url = item
+        .url
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::Other("Отсутствует URL фотографии".into()))?;
+    let valid_url = validate_download_url(raw_url)?;
+
+    fs::create_dir_all(archive_root)?;
+    let canon_root = fs::canonicalize(archive_root)?;
+
+    let album_rel_dir = PathBuf::from("albums")
+        .join(format!("owner_{}", item.owner_id))
+        .join(format!("album_{}", item.album_id));
+
+    for known_ext in ["jpg", "png", "webp", "gif", "heic"] {
+        let candidate_rel = album_rel_dir.join(format!("photo_{}.{known_ext}", item.photo_id));
+        let candidate_dest = canon_root.join(&candidate_rel);
+        if candidate_dest.exists() {
+            let meta = fs::metadata(&candidate_dest)?;
+            if meta.len() > 0 {
+                let sha = compute_file_sha256(&candidate_dest)?;
+                return Ok(DownloadOutcome {
+                    relative_path: candidate_rel.to_string_lossy().replace('\\', "/"),
+                    sha256: sha,
+                    size_bytes: meta.len() as i64,
+                    ext: known_ext.to_string(),
+                    mime_type: None,
+                });
+            }
+        }
+    }
+
+    let mut attempt = 0u32;
+    let mut resp = loop {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        attempt += 1;
+        let res = client.get(valid_url.clone()).send().await;
+        match res {
+            Ok(r) if r.status().is_success() => break r,
+            Ok(r) if (r.status().as_u16() == 429 || r.status().is_server_error()) && attempt < 3 => {
+                tokio::time::sleep(Duration::from_millis(600 * u64::from(attempt))).await;
+            }
+            Ok(r) => {
+                return Err(AppError::Network(format!(
+                    "HTTP {} при скачивании фото #{}",
+                    r.status(),
+                    item.photo_id
+                )));
+            }
+            Err(_) if attempt < 3 => {
+                tokio::time::sleep(Duration::from_millis(600 * u64::from(attempt))).await;
+            }
+            Err(e) => {
+                return Err(AppError::Network(redact_sensitive(&e.to_string())));
+            }
+        }
+    };
+
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    let mut ext = "jpg".to_string();
+    if let Some(ct) = content_type.as_deref() {
+        let mime = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+        if !mime.starts_with("image/") && mime != "application/octet-stream" {
+            return Err(AppError::UnsafeUrl(format!(
+                "Неожиданный Content-Type для фото альбома: {mime}"
+            )));
+        }
+        ext = match mime.as_str() {
+            "image/png" => "png".into(),
+            "image/webp" => "webp".into(),
+            "image/gif" => "gif".into(),
+            "image/heic" | "image/heif" => "heic".into(),
+            _ => "jpg".into(),
+        };
+    }
+
+    let expected_len = resp.content_length();
+    if let Some(len) = expected_len {
+        if len > max_file_size_bytes {
+            return Err(AppError::Other(format!(
+                "Фото превышает лимит размера ({len} > {max_file_size_bytes} байт)"
+            )));
+        }
+    }
+
+    let rel_path = album_rel_dir.join(format!("photo_{}.{ext}", item.photo_id));
+    let dest_path = canon_root.join(&rel_path);
+    if let Some(parent) = dest_path.parent() {
+        fs::create_dir_all(parent)?;
+        let canon_parent = fs::canonicalize(parent)?;
+        if !canon_parent.starts_with(&canon_root) {
+            return Err(AppError::UnsafePath(
+                "Путь назначения выходит за пределы каталога архива".into(),
+            ));
+        }
+    }
+
+    let part_path = PathBuf::from(format!("{}.{}.part", dest_path.display(), item.id));
+    let mut file = File::create(&part_path)?;
+    let mut hasher = Sha256::new();
+    let mut written: u64 = 0;
+
+    let stream_res: Result<(), AppError> = loop {
+        if cancel.is_cancelled() {
+            break Err(AppError::Cancelled);
+        }
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                if cancel.is_cancelled() {
+                    break Err(AppError::Cancelled);
+                }
+                written = written.saturating_add(chunk.len() as u64);
+                if written > max_file_size_bytes {
+                    break Err(AppError::Other("Превышен максимальный размер файла".into()));
+                }
+                file.write_all(&chunk)?;
+                hasher.update(&chunk);
+            }
+            Ok(None) => break Ok(()),
+            Err(e) => break Err(AppError::Network(redact_sensitive(&e.to_string()))),
+        }
+    };
+
+    if let Err(err) = stream_res {
+        drop(file);
+        let _ = fs::remove_file(&part_path);
+        return Err(err);
+    }
+    if written == 0 {
+        drop(file);
+        let _ = fs::remove_file(&part_path);
+        return Err(AppError::Network("Сервер вернул пустой файл (0 байт)".into()));
+    }
+    if let Some(exp) = expected_len {
+        if written != exp {
+            drop(file);
+            let _ = fs::remove_file(&part_path);
+            return Err(AppError::Network(format!(
+                "Неполная загрузка файла ({written} из {exp} байт)"
+            )));
+        }
+    }
+
+    if let Err(err) = file.flush() {
+        drop(file);
+        let _ = fs::remove_file(&part_path);
+        return Err(err.into());
+    }
+    if item.date > 0 {
+        let mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(item.date as u64);
+        let _ = file.set_times(FileTimes::new().set_modified(mtime));
+    }
+    drop(file);
+
+    if let Err(err) = fs::rename(&part_path, &dest_path) {
+        let _ = fs::remove_file(&part_path);
+        return Err(err.into());
+    }
+    let sha = hex::encode(hasher.finalize());
+
+    Ok(DownloadOutcome {
+        relative_path: rel_path.to_string_lossy().replace('\\', "/"),
+        sha256: sha,
+        size_bytes: written as i64,
+        ext,
+        mime_type: content_type,
+    })
 }
 
 pub async fn download_attachment_atomic(
@@ -488,14 +758,21 @@ pub async fn download_attachment_atomic(
         }
     }
 
-    file.flush()?;
+    if let Err(err) = file.flush() {
+        drop(file);
+        let _ = fs::remove_file(&part_path);
+        return Err(err.into());
+    }
     if let Some(ts) = item.date.filter(|&d| d > 0) {
         let mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(ts as u64);
         let _ = file.set_times(FileTimes::new().set_modified(mtime));
     }
     drop(file);
 
-    fs::rename(&part_path, &dest_path)?;
+    if let Err(err) = fs::rename(&part_path, &dest_path) {
+        let _ = fs::remove_file(&part_path);
+        return Err(err.into());
+    }
     let sha = hex::encode(hasher.finalize());
 
     Ok(DownloadOutcome {

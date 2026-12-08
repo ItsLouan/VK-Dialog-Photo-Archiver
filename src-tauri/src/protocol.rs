@@ -21,10 +21,17 @@ pub fn handle_archive_protocol(
 
     let rel_path = Path::new(rel_str);
     let mut comp_iter = rel_path.components();
-    match comp_iter.next() {
-        Some(Component::Normal(first)) if first == "media" => {}
-        _ => return text_response(StatusCode::FORBIDDEN, "Only media/ paths are accessible"),
-    }
+    let allowed_subroot = match comp_iter.next() {
+        Some(Component::Normal(first)) if matches!(first.to_str(), Some("media" | "albums")) => {
+            first.to_os_string()
+        }
+        _ => {
+            return text_response(
+                StatusCode::FORBIDDEN,
+                "Only media/ and albums/ paths are accessible",
+            )
+        }
+    };
     for comp in comp_iter {
         if !matches!(comp, Component::Normal(_)) {
             return text_response(StatusCode::FORBIDDEN, "Invalid path component");
@@ -41,7 +48,7 @@ pub fn handle_archive_protocol(
     let Ok(canon_root) = fs::canonicalize(&archive_root) else {
         return text_response(StatusCode::NOT_FOUND, "Archive root not found");
     };
-    let media_root = canon_root.join("media");
+    let allowed_root = canon_root.join(&allowed_subroot);
 
     let full_candidate = canon_root.join(rel_path);
     let Ok(sym_meta) = fs::symlink_metadata(&full_candidate) else {
@@ -54,8 +61,8 @@ pub fn handle_archive_protocol(
     let Ok(canon_file) = fs::canonicalize(&full_candidate) else {
         return text_response(StatusCode::NOT_FOUND, "File not found");
     };
-    if !canon_file.starts_with(&media_root) || !canon_file.is_file() {
-        return text_response(StatusCode::FORBIDDEN, "Path outside archive media directory");
+    if !canon_file.starts_with(&allowed_root) || !canon_file.is_file() {
+        return text_response(StatusCode::FORBIDDEN, "Path outside allowed archive directory");
     }
 
     let is_head = request.method() == Method::HEAD;
@@ -223,5 +230,34 @@ mod tests {
         assert_eq!(parse_range_header("bytes=500-", 1000), Some((500, 999)));
         assert_eq!(parse_range_header("bytes=-100", 1000), Some((900, 999)));
         assert_eq!(parse_range_header("bytes=1000-", 1000), None);
+    }
+
+    #[test]
+    fn serves_media_and_albums_while_blocking_sqlite_db() {
+        let dir = tempfile::tempdir().unwrap();
+        let album_dir = dir.path().join("albums").join("owner_1").join("album_2");
+        fs::create_dir_all(&album_dir).unwrap();
+        fs::write(album_dir.join("photo_3.jpg"), b"jpeg-bytes").unwrap();
+        fs::write(dir.path().join("archive.db"), b"secret-db").unwrap();
+
+        let settings = Arc::new(RwLock::new(AppSettings {
+            archive_root: dir.path().to_path_buf(),
+            ..AppSettings::default()
+        }));
+
+        let ok_req = Request::builder()
+            .uri("http://archive.localhost/albums/owner_1/album_2/photo_3.jpg")
+            .body(Vec::new())
+            .unwrap();
+        let ok_resp = handle_archive_protocol(&settings, ok_req);
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+        assert_eq!(ok_resp.body(), b"jpeg-bytes");
+
+        let db_req = Request::builder()
+            .uri("http://archive.localhost/archive.db")
+            .body(Vec::new())
+            .unwrap();
+        let db_resp = handle_archive_protocol(&settings, db_req);
+        assert_eq!(db_resp.status(), StatusCode::FORBIDDEN);
     }
 }

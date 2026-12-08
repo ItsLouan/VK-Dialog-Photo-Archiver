@@ -1,3 +1,4 @@
+pub mod albums;
 pub mod analytics;
 pub mod queries;
 

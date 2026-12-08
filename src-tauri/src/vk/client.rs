@@ -1,8 +1,12 @@
 use crate::auth::TokenCapabilitiesDto;
 use crate::db::queries::{PeerRecord, UserRecord};
 use crate::error::{redact_sensitive, AppError};
+use crate::vk::parser::pick_best_photo;
 use crate::vk::rate_limiter::TokenBucketRateLimiter;
-use crate::vk::types::{ConversationsPage, VkConversationSummary, VkGroupProfile, VkUserProfile};
+use crate::vk::types::{
+    ConversationsPage, VkAlbumsListResponse, VkConversationSummary, VkGroupProfile,
+    VkRemoteAlbumDto, VkUserProfile,
+};
 use crate::vk::VK_API_VERSION;
 use rand::Rng;
 use reqwest::Client;
@@ -24,7 +28,7 @@ impl VkApiClient {
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
-            .user_agent("VKLocalArchiver/2.0")
+            .user_agent("VKArchive/3.0")
             .build()?;
         Ok(Self {
             http,
@@ -435,6 +439,243 @@ impl VkApiClient {
             .cloned()
             .unwrap_or_default())
     }
+
+    pub async fn resolve_owner(
+        &self,
+        token: &str,
+        raw_owner: Option<&str>,
+    ) -> Result<(i64, String), AppError> {
+        let cleaned = raw_owner.map(str::trim).filter(|s| !s.is_empty());
+        let Some(input) = cleaned else {
+            let me = self.get_current_user(token).await?;
+            let full = format!("{} {}", me.first_name, me.last_name)
+                .trim()
+                .to_string();
+            let name = if full.is_empty() {
+                format!("id{}", me.id)
+            } else {
+                full
+            };
+            return Ok((me.id, name));
+        };
+
+        let owner_id = match parse_owner_input(input)? {
+            ParsedOwnerInput::NumericId(id) => id,
+            ParsedOwnerInput::ScreenName(screen_name) => {
+                let resp = self
+                    .call_method(
+                        token,
+                        "utils.resolveScreenName",
+                        &[("screen_name", screen_name.clone())],
+                    )
+                    .await?;
+                let obj_type = resp
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let obj_id = resp
+                    .get("object_id")
+                    .and_then(|v| v.as_i64())
+                    .filter(|&id| id > 0)
+                    .ok_or_else(|| {
+                        AppError::Other(format!(
+                            "Пользователь или сообщество «{screen_name}» не найдено"
+                        ))
+                    })?;
+                match obj_type {
+                    "user" => obj_id,
+                    "group" | "page" | "event" => -obj_id,
+                    _ => {
+                        return Err(AppError::Other(format!(
+                            "Ссылка «{screen_name}» не ведёт на профиль или сообщество"
+                        )));
+                    }
+                }
+            }
+        };
+
+        let peer = self.resolve_peer(token, owner_id).await?;
+        Ok((owner_id, peer.title))
+    }
+
+    pub async fn list_photo_albums(
+        &self,
+        token: &str,
+        raw_owner: Option<&str>,
+    ) -> Result<VkAlbumsListResponse, AppError> {
+        let (owner_id, owner_name) = self.resolve_owner(token, raw_owner).await?;
+        let resp = self
+            .call_method(
+                token,
+                "photos.getAlbums",
+                &[
+                    ("owner_id", owner_id.to_string()),
+                    ("need_system", "1".to_string()),
+                    ("need_covers", "1".to_string()),
+                    ("photo_sizes", "1".to_string()),
+                ],
+            )
+            .await?;
+
+        let mut items = Vec::new();
+        if let Some(arr) = resp.get("items").and_then(|v| v.as_array()) {
+            for item in arr {
+                let Some(album_id) = item.get("id").and_then(|v| v.as_i64()) else {
+                    continue;
+                };
+                let title = item
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| format!("Альбом {album_id}"));
+                let description = item
+                    .get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let size = item.get("size").and_then(|v| v.as_i64()).unwrap_or(0);
+                let cover_url = pick_best_photo(item).0.or_else(|| {
+                    item.get("thumb_src")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string())
+                });
+                items.push(VkRemoteAlbumDto {
+                    owner_id,
+                    album_id,
+                    owner_name: owner_name.clone(),
+                    title,
+                    description,
+                    size,
+                    cover_url,
+                    is_system: album_id < 0,
+                });
+            }
+        }
+
+        Ok(VkAlbumsListResponse {
+            owner_id,
+            owner_name,
+            items,
+        })
+    }
+
+    pub async fn get_album_photos_page_with_captcha(
+        &self,
+        token: &str,
+        owner_id: i64,
+        album_id: i64,
+        offset: i64,
+        count: i64,
+        captcha: Option<(&str, &str)>,
+    ) -> Result<Value, AppError> {
+        let album_param = format_vk_album_id_param(album_id);
+        let params = vec![
+            ("owner_id", owner_id.to_string()),
+            ("album_id", album_param),
+            ("photo_sizes", "1".to_string()),
+            ("rev", "0".to_string()),
+            ("offset", offset.max(0).to_string()),
+            ("count", count.clamp(1, 1000).to_string()),
+        ];
+        self.call_method_with_captcha(token, "photos.get", &params, captcha)
+            .await
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParsedOwnerInput {
+    NumericId(i64),
+    ScreenName(String),
+}
+
+pub fn format_vk_album_id_param(album_id: i64) -> String {
+    match album_id {
+        -6 => "profile".to_string(),
+        -7 => "wall".to_string(),
+        -15 => "saved".to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub fn parse_owner_input(raw: &str) -> Result<ParsedOwnerInput, AppError> {
+    let mut owned = raw.trim().to_string();
+    if let Some(stripped) = owned.strip_prefix('@') {
+        owned = stripped.trim().to_string();
+    }
+    if let Ok(url) = url::Url::parse(&owned) {
+        owned = url.path().trim_matches('/').to_string();
+    } else {
+        for prefix in ["vk.com/", "m.vk.com/", "vk.ru/"] {
+            if let Some(rest) = owned.strip_prefix(prefix) {
+                owned = rest.trim_matches('/').to_string();
+                break;
+            }
+        }
+    }
+    let s = owned
+        .split_once(['/', '?', '#'])
+        .map(|(first_seg, _)| first_seg.trim())
+        .unwrap_or_else(|| owned.trim());
+    if s.is_empty() {
+        return Err(AppError::InvalidPeerId("Укажите ID или короткое имя профиля".into()));
+    }
+
+    if let Ok(id) = s.parse::<i64>() {
+        if id == 0 || id >= 2_000_000_000 {
+            return Err(AppError::InvalidPeerId("Некорректный ID владельца альбомов".into()));
+        }
+        return Ok(ParsedOwnerInput::NumericId(id));
+    }
+
+    let lower = s.to_ascii_lowercase();
+    if let Some(num_str) = lower.strip_prefix("albums") {
+        if let Ok(id) = num_str.parse::<i64>() {
+            if id != 0 {
+                return Ok(ParsedOwnerInput::NumericId(id));
+            }
+        }
+    }
+    if let Some(rest) = lower.strip_prefix("album") {
+        if let Some((owner_str, _)) = rest.split_once('_') {
+            if let Ok(id) = owner_str.parse::<i64>() {
+                if id != 0 {
+                    return Ok(ParsedOwnerInput::NumericId(id));
+                }
+            }
+        }
+    }
+    if let Some(uid_str) = lower.strip_prefix("id") {
+        if !uid_str.is_empty() && uid_str.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(id) = uid_str.parse::<i64>() {
+                if id > 0 {
+                    return Ok(ParsedOwnerInput::NumericId(id));
+                }
+            }
+        }
+    }
+    for grp_prefix in ["club", "public", "event"] {
+        if let Some(gid_str) = lower.strip_prefix(grp_prefix) {
+            if !gid_str.is_empty() && gid_str.chars().all(|c| c.is_ascii_digit()) {
+                if let Ok(gid) = gid_str.parse::<i64>() {
+                    if gid > 0 {
+                        return Ok(ParsedOwnerInput::NumericId(-gid));
+                    }
+                }
+            }
+        }
+    }
+
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    {
+        return Err(AppError::InvalidPeerId(
+            "Некорректная ссылка или короткое имя профиля".into(),
+        ));
+    }
+    Ok(ParsedOwnerInput::ScreenName(s.to_string()))
 }
 
 #[derive(Debug, Clone)]
@@ -619,4 +860,44 @@ async fn backoff_sleep(attempt: u32) {
     let base_ms = 500u64.saturating_mul(2u64.saturating_pow(attempt.saturating_sub(1)));
     let jitter: u64 = rand::thread_rng().gen_range(50..300);
     tokio::time::sleep(Duration::from_millis(base_ms + jitter)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_system_and_regular_album_ids() {
+        assert_eq!(format_vk_album_id_param(-6), "profile");
+        assert_eq!(format_vk_album_id_param(-7), "wall");
+        assert_eq!(format_vk_album_id_param(-15), "saved");
+        assert_eq!(format_vk_album_id_param(284910234), "284910234");
+    }
+
+    #[test]
+    fn parses_various_owner_links_and_ids() {
+        assert_eq!(parse_owner_input("12345").unwrap(), ParsedOwnerInput::NumericId(12345));
+        assert_eq!(parse_owner_input("-9876").unwrap(), ParsedOwnerInput::NumericId(-9876));
+        assert_eq!(parse_owner_input("id12345").unwrap(), ParsedOwnerInput::NumericId(12345));
+        assert_eq!(
+            parse_owner_input("https://vk.com/club54321").unwrap(),
+            ParsedOwnerInput::NumericId(-54321)
+        );
+        assert_eq!(
+            parse_owner_input("https://vk.com/albums-777").unwrap(),
+            ParsedOwnerInput::NumericId(-777)
+        );
+        assert_eq!(
+            parse_owner_input("https://vk.com/album111_222").unwrap(),
+            ParsedOwnerInput::NumericId(111)
+        );
+        assert_eq!(
+            parse_owner_input("https://vk.com/durov").unwrap(),
+            ParsedOwnerInput::ScreenName("durov".into())
+        );
+        assert_eq!(
+            parse_owner_input("@apiclub").unwrap(),
+            ParsedOwnerInput::ScreenName("apiclub".into())
+        );
+    }
 }

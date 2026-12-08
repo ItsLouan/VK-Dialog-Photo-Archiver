@@ -1,7 +1,7 @@
 [package]
-name = "vk-local-archiver"
-version = "2.2.1"
-description = "Secure local archiver, analyzer, and offline viewer for VK dialogs and attachments"
+name = "vk-archive"
+version = "3.0.0"
+description = "Local archiver, offline viewer, and photo album downloader for VK"
 authors = ["ItsLouan"]
 edition = "2021"
 

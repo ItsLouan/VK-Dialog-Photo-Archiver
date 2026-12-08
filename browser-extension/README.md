@@ -1,6 +1,6 @@
-# VK Local Archiver — Browser Connector (опционально)
+# VK Archive — Browser Connector (опционально)
 
-Лёгкое расширение Manifest V3 с открытым исходным кодом для передачи токена со страницы `https://oauth.vk.com/blank.html#access_token=...` напрямую в локальное приложение `VK Local Archiver` через `127.0.0.1`.
+Лёгкое расширение Manifest V3 с открытым исходным кодом для передачи токена со страницы `https://oauth.vk.com/blank.html#access_token=...` напрямую в локальное приложение `VK Archive` через `127.0.0.1`.
 
 - Использует только разрешение `activeTab` (не читает историю, куки и посторонние вкладки).
 - Защищено одноразовым `nonce` (`X-Bridge-Nonce`).

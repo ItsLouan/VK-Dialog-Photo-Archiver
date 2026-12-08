@@ -78,6 +78,47 @@ CREATE INDEX IF NOT EXISTS idx_attachments_msg
 CREATE INDEX IF NOT EXISTS idx_attachments_peer_type
     ON attachments(peer_id, att_type, download_status);
 
+CREATE INDEX IF NOT EXISTS idx_attachments_sha256
+    ON attachments(sha256);
+
+CREATE TABLE IF NOT EXISTS albums (
+    owner_id INTEGER NOT NULL,
+    album_id INTEGER NOT NULL,
+    owner_name TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0,
+    cover_url TEXT,
+    cover_local_path TEXT,
+    last_synced_at INTEGER,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (owner_id, album_id)
+);
+
+CREATE TABLE IF NOT EXISTS album_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL,
+    album_id INTEGER NOT NULL,
+    photo_id INTEGER NOT NULL,
+    date INTEGER NOT NULL DEFAULT 0,
+    text TEXT NOT NULL DEFAULT '',
+    width INTEGER,
+    height INTEGER,
+    url TEXT,
+    local_path TEXT,
+    sha256 TEXT,
+    size_bytes INTEGER,
+    download_status TEXT NOT NULL DEFAULT 'pending',
+    error_message TEXT,
+    UNIQUE(owner_id, album_id, photo_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_album_photos_album
+    ON album_photos(owner_id, album_id, date DESC, photo_id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_album_photos_sha256
+    ON album_photos(sha256);
+
 CREATE TABLE IF NOT EXISTS sync_checkpoints (
     peer_id INTEGER PRIMARY KEY,
     newest_vk_id INTEGER,

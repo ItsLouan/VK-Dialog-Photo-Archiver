@@ -426,7 +426,9 @@ export const SyncView: React.FC<SyncViewProps> = ({
             <div className="grid grid-cols-4 gap-2 text-center">
               <div className="mono-elevated p-2">
                 <div className="font-mono-num text-sm font-semibold">{progress.messagesSynced}</div>
-                <div className="text-[10px] text-[var(--text-muted)]">Сообщений</div>
+                <div className="text-[10px] text-[var(--text-muted)]">
+                  {progress.mode === "albums" ? "Фото" : "Сообщений"}
+                </div>
               </div>
               <div className="mono-elevated p-2">
                 <div className="font-mono-num text-sm font-semibold">{progress.filesDownloaded}</div>

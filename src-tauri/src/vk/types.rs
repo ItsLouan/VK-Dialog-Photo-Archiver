@@ -36,6 +36,27 @@ pub struct ConversationsPage {
     pub items: Vec<VkConversationSummary>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VkRemoteAlbumDto {
+    pub owner_id: i64,
+    pub album_id: i64,
+    pub owner_name: String,
+    pub title: String,
+    pub description: String,
+    pub size: i64,
+    pub cover_url: Option<String>,
+    pub is_system: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VkAlbumsListResponse {
+    pub owner_id: i64,
+    pub owner_name: String,
+    pub items: Vec<VkRemoteAlbumDto>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
